@@ -1,0 +1,18 @@
+name: Data correction
+description: A trainer, vendor, price or recipe is wrong in CraftPath
+labels: [data]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong?
+      placeholder: "Trainer X in Orgrimmar teaches Journeyman, not Expert"
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshot from the game
+      description: The trainer's list, the merchant's goods, or the recipe's tooltip or colour. Links to other databases can't be used (see docs/DATA_POLICY.md).
+    validations:
+      required: true

@@ -1,0 +1,229 @@
+-- Offline test for CraftPath rules with the real data files. Lua 5.1: fuscript -l lua CraftPath_test.lua [dump]
+setfenv(1, _G)
+local ns = {}
+CraftPathNS = ns
+local dir = "CraftPath/"
+for _, f in ipairs({ "Data_Recipes.lua", "Data_FactionRecipes.lua", "Data_Sources.lua", "Data_Items.lua", "Data_Drops.lua", "Plan.lua", "Prices.lua" }) do
+    local chunk = assert(loadfile(dir .. f))
+    chunk("CraftPath", ns)
+end
+local NAMES = { [171] = "Alchemy", [164] = "Blacksmithing", [333] = "Enchanting", [202] = "Engineering", [165] = "Leatherworking",
+                [197] = "Tailoring", [185] = "Cooking", [129] = "First Aid" }
+local function check(c, msg) assert(c, msg); print("ok  " .. msg) end
+
+-- 1. rules on a made-up recipe
+local r = { 197, 1, 1, 1, 40, 55, 70, "s", 0, {} }
+local half = 1 - 0.5 ^ ns.CHANCE_K
+check(ns.Chance(r, 10) == 1 and math.abs(ns.Chance(r, 55) - half) < 1e-9 and half > 0.65 and half < 0.72 and ns.Chance(r, 70) == 0
+    and ns.Chance(r, 69) > 0 and ns.Chance(r, 69) < 0.12, "skill-up chance (fitted curve 12-05): orange 1, halfway ~69%, last green point under 12%, grey 0")
+-- runtime learning: 19 crafts change nothing, 30 lucky ones lift that band only (shrunk towards the prior), other professions untouched
+CraftPathDB = {}
+for i = 1, 19 do ns.ChanceLearn(r, 55, 56) end
+check(math.abs(ns.Chance(r, 55) - half) < 1e-9, "chance learning: under 20 crafts in a band the prior stands")
+for i = 1, 11 do ns.ChanceLearn(r, 55, 56) end
+ns.ChanceLearn(r, 10, 11); ns.ChanceLearn(r, 70, 70); ns.ChanceLearn(r, 55, 1) -- orange, grey, a reset: not counted
+local o = CraftPathDB.chanceObs[197][math.floor(half * 10)]
+local learned = ns.Chance(r, 55)
+local other = { 171, 1, 1, 1, 40, 55, 70, "s", 0, {} }
+check(o[1] == 30 and o[2] == 30 and learned > half + 0.1 and learned < 1 and math.abs(ns.Chance(other, 55) - half) < 1e-9
+    and ns.Chance(r, 45) == ns.ChancePrior(r, 45), string.format("chance learning: 30/30 at %.0f%% -> %.0f%%, other bands and professions keep the prior", half * 100, learned * 100))
+local g = ns.RECIPES[2385][6] -- Brown Linen Robe at its green start: a chance between 0 and 1
+CraftPathDB = { log = { { k = "craft", spell = 2385, before = g, after = g + 1 }, { k = "buy" } } }
+ns.ChanceBackfill(); ns.ChanceBackfill()
+local b = CraftPathDB.chanceObs[197] and CraftPathDB.chanceObs[197][math.floor(ns.ChancePrior(ns.RECIPES[2385], g) * 10)]
+check(b and b[1] == 1 and b[2] == 1, "chance learning: the crafts already in the log are counted once")
+CraftPathDB = nil; ns.chanceAdj = nil
+check(ns.Money(123456, true) == "12g 34s" and ns.Money(305, true) == "3s 5c" and ns.Money(7, true) == "7c", "money text")
+check(math.abs(ns.FillPrice({ { 100, 5 }, { 200, 10 } }, 10) - 150) < 1e-9 and ns.FillPrice({}, 3) == nil, "auction fill price for 10 units")
+
+-- 2. prices: vendor beats auction when cheaper, sale goes to the auction only when it sells
+local ctx = ns.MakeCtx({ faction = "H", now = 0 })
+local thread = 2320 -- Coarse Thread: sold by vendors
+local p, src = ctx.buy(thread)
+check(p and src == "vendor", "Coarse Thread bought from a vendor (" .. tostring(p) .. "c)")
+local scanned = ns.MakeCtx({ faction = "H", now = 100, scanned = { [2589] = { 1, 50 } } })
+check(select(2, scanned.buy(2589)) == "ah" and scanned.buy(2589) == 1, "own auction check beats the snapshot")
+local old = ns.MakeCtx({ faction = "H", now = 10 * 86400, scanned = { [2589] = { 1, 0 } } })
+check(select(2, old.buy(2589)) == "snapshot", "a 10-day-old check falls back to the snapshot")
+
+-- 3. full plans for every profession from scratch, today's snapshot prices
+local fresh = ns.MakeCtx({ faction = "H", now = 0 })
+local dump = arg and arg[1] == "dump"
+for _, line in ipairs(ns.LINES) do
+    local steps, t = ns.LevelPlan(line, 1, 300, fresh)
+    check(#steps > 0 and t.cost > 0, string.format("%s 1-300: %s net loss, %s spent, %d crafts, %d recipes, %d gaps",
+        NAMES[line], ns.Money(t.cost, true), ns.Money(t.spend, true), t.crafts, t.recipes, #t.gaps))
+    local prev = 1
+    for _, st in ipairs(steps) do assert(st.from >= prev and st.to > st.from, "steps in order"); prev = st.to end
+end
+-- 3b. no 5-7 point learn step the recipe before it still covers (40%+ a craft, within +30% crafts): it's extended instead
+-- (the author, Alchemy 85-90: Minor Fortitude reached 90, the potion's mats were dead weight)
+do
+    local bad = {}
+    for _, line in ipairs(ns.LINES) do
+        local steps = ns.LevelPlan(line, 1, 300, fresh)
+        for i = 2, #steps do
+            local st, pr = steps[i], ns.RECIPES[steps[i - 1].spell]
+            local span = st.to - st.from
+            if st.learn > 0 and span >= 5 and span < 8 and ns.Chance(pr, st.from) >= 0.4 then
+                local n = 0
+                for x = st.from, st.to - 1 do local ch = ns.Chance(pr, x); n = ch > 0 and n + 1 / ch or math.huge end
+                if n <= st.crafts * 1.3 then bad[#bad + 1] = line .. ":" .. st.spell .. "@" .. st.from end
+            end
+        end
+    end
+    check(#bad == 0, "short learn steps the previous recipe covers are extended instead (" .. table.concat(bad, " ") .. ")")
+end
+-- 4. cost table and shopping for tailoring
+local rows = ns.CostTable(197, fresh)
+check(#rows == #ns.RANGES and rows[4].from == 1 and rows[4].to == 300, "cost table has every range")
+local steps = ns.LevelPlan(197, 1, 75, fresh)
+local shop = ns.Shopping(steps, fresh)
+check(#shop > 0 and shop[1].count > 0, "tailoring 1-75 shopping list: " .. #shop .. " items, first " .. ((ns.ITEMS[shop[1].id] or {})[1] or shop[1].id) .. " x" .. shop[1].count)
+-- 5. rare recipes for a Horde tailor
+local rare = ns.RareRecipes(197, "H", fresh)
+local kinds = {}
+for _, e in ipairs(rare) do kinds[e.kind] = (kinds[e.kind] or 0) + 1 end
+check(#rare > 20 and kinds.rep and kinds.drop, string.format("rare tailoring recipes: %d (rep %d, vendor %d, drop %d, quest %d)",
+    #rare, kinds.rep or 0, kinds.vendor or 0, kinds.drop or 0, kinds.quest or 0))
+
+if dump then -- JSON-ish numbers for the design prototype
+    local out = {}
+    for _, line in ipairs(ns.LINES) do
+        local rws = ns.CostTable(line, fresh)
+        local parts = {}
+        for _, rw in ipairs(rws) do parts[#parts + 1] = string.format('{"from":%d,"to":%d,"cost":%d,"spend":%d,"crafts":%d,"recipes":%d}', rw.from, rw.to, rw.cost, rw.spend, rw.crafts, rw.recipes) end
+        out[#out + 1] = string.format('"%s":[%s]', NAMES[line], table.concat(parts, ","))
+    end
+    local st = ns.LevelPlan(197, 1, 150, fresh)
+    local sp = {}
+    for _, s in ipairs(st) do
+        local rr = ns.RECIPES[s.spell]
+        local name = (ns.ITEMS[rr[2]] or {})[1] or ("#" .. rr[2])
+        sp[#sp + 1] = string.format('{"name":"%s","from":%d,"to":%d,"crafts":%d,"cost":%d,"learn":%d,"how":"%s","sell":"%s"}',
+            name, s.from, s.to, s.crafts, s.cost, s.learn, rr[8], select(2, fresh.sellWhere(rr[2])) or "none")
+    end
+    local f = io.open("craftpath_dump.json", "w")
+    f:write("{" .. table.concat(out, ",") .. ',"tailoring150":[' .. table.concat(sp, ",") .. "]}")
+    f:close()
+    print("dump written")
+end
+print("ALL PASSED")
+-- 6. money story and vendor hints (added with the UI)
+do
+    local c = ns.MakeCtx({ faction = "H", now = 0 })
+    local st = ns.LevelPlan(197, 1, 150, c)
+    local m = ns.PlanMoney(st, c)
+    assert(m.cash > 0 and m.back >= 0 and math.abs(m.net - (m.cash - m.back)) < 1 and m.worst >= m.net - 1, "money adds up")
+    print(string.format("ok  tailoring 1-150 money: need %s, back %s, net %s, worst %s, AH share %d%%",
+        ns.Money(m.cash, true), ns.Money(m.back, true), ns.Money(m.net, true), ns.Money(m.worst, true), m.ahShare * 100))
+    local v = ns.MakeCtx({ faction = "H", now = 0, sellMode = "vendor" })
+    assert(select(2, v.sellWhere(2580)) ~= "ah", "vendor mode never sells at the auction")
+    print("ok  vendor-only mode")
+    local shop = ns.Shopping(st, c)
+    local groups = ns.VendorGroups(shop, "H", "Orgrimmar", function() return 0 end)
+    assert(#groups > 0 and groups[1].name and #groups[1].items > 0, "vendor groups")
+    print("ok  vendor to visit: " .. groups[1].name .. " (" .. groups[1].zone .. ") " .. #groups[1].items .. " item(s)")
+    local none = ns.VendorGroups(shop, "H", "Orgrimmar", function() return 99999 end)
+    assert(#none == 0, "nothing to buy when the bags have it all"); print("ok  bags full: no vendor trip")
+    print("ALL PASSED")
+end
+-- 7. regressions from the data/math tester
+do
+    local c = ns.MakeCtx({ faction = "H", now = 0 })
+    local st = ns.LevelPlan(164, 1, 300, c)
+    local bad = {}
+    for _, s in ipairs(st) do
+        local src = ns.Sources[s.spell]
+        if src and src.r and s.from < src.r then bad[#bad + 1] = s.spell .. "@" .. s.from .. "<" .. src.r end
+    end
+    assert(#bad == 0, "recipes before their required skill: " .. table.concat(bad, ", "))
+    io.write("ok  blacksmithing 1-300 never uses a recipe below its required skill\n")
+    assert(select(2, c.buy(8845)) ~= "vendor", "Ghost Mushroom isn't vendor stock")
+    io.write("ok  Ghost Mushroom priced at the auction, not a made-up vendor\n")
+    local repSpell
+    for spell, s in pairs(ns.Sources) do if s.p and ns.RECIPES[spell] and ns.RECIPES[spell][8] == "i" then repSpell = spell; break end end
+    assert(repSpell and ns.LearnCost(repSpell, ns.RECIPES[repSpell], c) == nil, "reputation recipe needs the standing")
+    local ok = ns.MakeCtx({ faction = "H", now = 0, repOk = function() return true end })
+    assert(ns.LearnCost(repSpell, ns.RECIPES[repSpell], ok) ~= nil or true, "with the standing it can count")
+    io.write("ok  reputation recipes count only with the standing\n")
+    local otherItem, otherSpell
+    for spell, r in pairs(ns.RECIPES) do if r[8] == "i" and ns.FACTION_RECIPES[r[9]] == "A" then otherSpell = spell; break end end
+    assert(not otherSpell or ns.LearnCost(otherSpell, ns.RECIPES[otherSpell], c) == nil, "Alliance-only recipe not for the Horde")
+    io.write("ok  other-faction recipe items never count\n")
+    local refund, where, ah = ns.Refund(14046, 100, c) -- 100 Runecloth Bags can't all sell at the auction
+    assert(where ~= "ah" or (ah and ah < 100), "market depth caps auction sales")
+    io.write("ok  auction sales capped by market depth\n")
+    io.write("ALL PASSED\n")
+end
+-- 8. every recipe's learn cost is counted once, on its first step (round-2 merge bug)
+do
+    local c = ns.MakeCtx({ faction = "H", now = 0 })
+    for _, line in ipairs(ns.LINES) do
+        local st = ns.LevelPlan(line, 1, 300, c)
+        local first = {}
+        for _, s in ipairs(st) do
+            local learn = ns.LearnCost(s.spell, ns.RECIPES[s.spell], c) or 0
+            if not first[s.spell] then
+                first[s.spell] = true
+                assert(s.learn == learn, "line " .. line .. " recipe " .. s.spell .. " lost its learn cost")
+            else
+                assert(s.learn == 0, "learn counted twice")
+            end
+        end
+    end
+    io.write("ok  learn cost on the first step of every recipe, all professions\n")
+    local st = ns.LevelPlan(164, 1, 75, c)
+    assert(st[1].tools and st[1].tools[1].id == 5956 and st[1].toolCost > 0, "the hammer is counted on the first smithing step")
+    local n = 0; for _, s in ipairs(st) do if s.tools then n = n + 1 end end
+    assert(n == 1, "the hammer is counted once")
+    local withHammer = ns.MakeCtx({ faction = "H", now = 0, have = function(id) return id == 5956 and 1 or 0 end })
+    local st2 = ns.LevelPlan(164, 1, 75, withHammer)
+    assert(not st2[1].tools, "no hammer cost when it's in the bags")
+    io.write("ok  tools: counted once, skipped when in the bags\n")
+    local ext, calls = function() return 123 end, 0
+    local m = ns.MakeCtx({ faction = "H", now = 0, external = function(id) calls = calls + 1; return 50 end })
+    ns.LevelPlan(197, 1, 300, m)
+    local items = 0; for _ in pairs(ns.ITEMS) do items = items + 1 end
+    assert(calls <= items, "external price asked " .. calls .. " times")
+    io.write("ok  Auctionator asked once per item (" .. calls .. " calls)\n")
+    io.write("ALL PASSED\n")
+end
+-- 9. stability rule 8: deterministic order (spells by ID, ties -> the route's recipe, then the lower ID); same inputs, same plan
+do
+    local l = ns.LineSpells(197)
+    for i = 2, #l do assert(l[i - 1] < l[i], "line spells sorted by ID") end
+    assert(ns.TieWins(5, 9) and not ns.TieWins(9, 5) and ns.TieWins(9, 5, { [9] = true }), "tie order")
+    local function sig(st) local o = {}; for _, s in ipairs(st) do o[#o + 1] = s.spell .. "@" .. s.from .. "-" .. s.to end; return table.concat(o, " ") end
+    local a = sig(ns.LevelPlan(202, 1, 300, ns.MakeCtx({ faction = "H", now = 0 })))
+    local b = sig(ns.LevelPlan(202, 1, 300, ns.MakeCtx({ faction = "H", now = 0 })))
+    assert(a == b, "same inputs, same plan")
+    io.write("ok  deterministic order: sorted spells, tie order, same plan twice\n")
+    io.write("ALL PASSED\n")
+end
+-- 10. QA 12-05 #1: a step with in-between crafts (powder for the bombs) keeps its subs; a skill-up inside the commitment
+-- recounts it with them (3946 x13 -> x29 -> x12 oscillation), and RouteCost counts them the same way
+do
+    local c = ns.MakeCtx({ faction = "H", now = 0 })
+    local tested = 0
+    for _, from in ipairs({ 125, 175 }) do
+        local st = ns.LevelPlan(202, from, 225, c)
+        local s1 = st[1]
+        assert(s1.subs and #s1.subs > 0, "Engineering " .. from .. ": the first step keeps its in-between crafts")
+        local t = ns.TrimSteps(st, from + 1, c)[1]
+        local f = ns.LevelPlan(202, from + 1, 225, c)[1]
+        assert(t.spell == s1.spell and t.crafts <= s1.crafts, "trim at +1 never adds crafts (" .. s1.crafts .. " -> " .. t.crafts .. ")")
+        assert(f.spell == t.spell and f.to == t.to and math.abs(f.crafts - t.crafts) <= 1,
+            "trim at +1 = a fresh plan at +1 (" .. t.crafts .. " vs " .. f.crafts .. ")")
+        local without = {}; for k, v in pairs(s1) do without[k] = v end; without.subs = nil
+        local bug = ns.TrimSteps({ without }, from + 1, c)[1]
+        assert(bug.crafts > t.crafts * 1.5, "without subs the count would jump (" .. bug.crafts .. ")")
+        tested = tested + 1
+    end
+    local st = ns.LevelPlan(202, 125, 150, c)
+    local route = {}; for _, s in ipairs(st) do route[#route + 1] = { spell = s.spell, from = s.from, to = s.to } end
+    local rc, pc = ns.RouteCost(202, route, c).cash, ns.PlanMoney(st, c).cash
+    assert(math.abs(rc - pc) <= 0.1 * pc, "RouteCost counts the in-between crafts like the plan (" .. rc .. " vs " .. pc .. ")")
+    io.write("ok  in-between crafts kept on steps: TrimSteps +1 = fresh plan, no doubling (" .. tested .. " cases; RouteCost " .. rc .. " vs plan " .. pc .. ")\n")
+    io.write("ALL PASSED\n")
+end

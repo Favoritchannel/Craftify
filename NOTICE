@@ -1,0 +1,23 @@
+Craftify (CraftPath)
+Copyright (c) 2026 Favoritchannel. Code licensed under the MIT License (see LICENSE).
+
+Game data
+The data files (CraftPath/Data_*.lua) are not part of this repository. Each player's copy is generated locally by the
+project's tools, from these sources only:
+- The game itself: what the add-on's collector reads from the windows a player opens (profession, trainer, merchant),
+  and the player's own measured casts. Item, spell and zone names come from the game client at run time.
+- VMaNGOS world database (https://github.com/vmangos/core), GNU General Public License, version 2 (GPL-2.0).
+  Used for drop chances, farming and fishing sources, spawns, trainers, vendor goods and classic recipe data.
+  Data files generated from it are covered by GPL-2.0 and say so in their header.
+- LibCrafts-1.0, Vanilla data (https://github.com/refaim/LibCrafts-1.0), MIT License,
+  Copyright (c) 2024 Roman Kharitonov. Used for classic recipe products, reagents, learn skills and recipe items.
+
+Optional integration
+- Auctionator: when the player has it installed, the add-on reads its auction prices through its public API and can
+  create a shopping list in it. No Auctionator code is included.
+
+Third-party content
+- PT Sans and Philosopher fonts (CraftPath/media/fonts): SIL Open Font License 1.1, see OFL-*.txt.
+
+World of Warcraft and Blizzard Entertainment are trademarks or registered trademarks of Blizzard Entertainment, Inc.
+Craftify is a fan project, not affiliated with or endorsed by Blizzard Entertainment.

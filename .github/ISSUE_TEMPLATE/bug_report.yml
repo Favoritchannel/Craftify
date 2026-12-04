@@ -1,0 +1,30 @@
+name: Bug report
+description: Something in CraftPath doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: profession
+    attributes:
+      label: Profession and skill
+      placeholder: "Enchanting 86/150"
+  - type: dropdown
+    id: tab
+    attributes:
+      label: Tab
+      options: [Quest, Leveling, Shopping, Writs, Reputation, Rare, Costs, Other]
+  - type: textarea
+    id: error
+    attributes:
+      label: Lua error (if any)
+      render: text
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: Drag and drop a screenshot of the panel.

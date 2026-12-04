@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+
+      - name: Syntax check (Lua 5.1)
+        run: |
+          for f in CraftPath/*.lua tests/*.lua sim/*.lua tools/*.lua; do luac5.1 -p "$f" || exit 1; done
+          echo "all Lua files compile under 5.1"
+
+      - name: Safety audit
+        run: python3 -I tools/safety_audit.py .
+
+      - name: Tests
+        # The tests run the add-on on its real data tables. Those (CraftPath/Data_*.lua) are built locally and are not
+        # in this repository (docs/DATA_POLICY.md), so on GitHub the tests are skipped with a notice.
+        run: |
+          if ls CraftPath/Data_*.lua >/dev/null 2>&1; then
+            lua5.1 tests/CraftPath_test.lua | tail -n 1 | grep -x "ALL PASSED"
+            lua5.1 tests/CraftPath_ui_test.lua | tail -n 1 | grep -x "ALL PASSED"
+          else
+            echo "::notice::Data_*.lua are built locally (docs/DATA_POLICY.md); the full tests run before every release."
+          fi

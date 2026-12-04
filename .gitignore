@@ -1,0 +1,11 @@
+# game data is built locally (docs/DATA_POLICY.md)
+CraftPath/Data_*.lua
+*.sqlite
+*.sqlite.new
+collect.json
+*_dump.tsv
+_fit_*.tsv
+craftpath_screens*.md
+__pycache__/
+.DS_Store
+Thumbs.db
