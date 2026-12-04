@@ -4,7 +4,7 @@
 
 **The cheapest way to level a profession in World of Warcraft: Forever, as a simple quest log.**
 
-[![CI](https://github.com/Favoritchannel/CraftPath/actions/workflows/ci.yml/badge.svg)](https://github.com/Favoritchannel/CraftPath/actions/workflows/ci.yml)
+[![CI](https://github.com/Favoritchannel/Craftify/actions/workflows/ci.yml/badge.svg)](https://github.com/Favoritchannel/Craftify/actions/workflows/ci.yml)
 ![WoW Forever](https://img.shields.io/badge/WoW-Forever%201.60-6f42c1)
 ![Lua](https://img.shields.io/badge/Lua-5.1-2C2D72?logo=lua)
 ![Locales](https://img.shields.io/badge/locales-EN%20%7C%20RU%20%7C%20UA-0e8a16)

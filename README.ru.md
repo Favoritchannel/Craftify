@@ -1,6 +1,6 @@
 # Craftify (CraftPath)
 
-[![CI](https://github.com/Favoritchannel/CraftPath/actions/workflows/ci.yml/badge.svg)](https://github.com/Favoritchannel/CraftPath/actions/workflows/ci.yml)
+[![CI](https://github.com/Favoritchannel/Craftify/actions/workflows/ci.yml/badge.svg)](https://github.com/Favoritchannel/Craftify/actions/workflows/ci.yml)
 
 **Самая дешёвая прокачка профессии в World of Warcraft: Forever в виде простого журнала заданий.**
 
