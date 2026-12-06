@@ -43,7 +43,7 @@ end
 add({ id = "dynasty", icon = "INV_Misc_Head_Dragon_01", name = "Dynasty", desc = "Skill 300 on %d characters.", goal = 5, unit = "chars", val = function(g) return g.dyn end })
 add({ id = "nocopper", icon = "INV_Misc_Coin_01", name = "Not a Copper Wasted", desc = "Reach 300 spending no more than the plan's estimate.", goal = 1, flag = true })
 for i, n in ipairs({ 10, 50, 100 }) do
-    add({ id = "penny" .. i, icon = "INV_Misc_Coin_05", name = "Penny Pincher", tier = ROMAN[i], desc = "Save %dg against the guide's estimate.", goal = n, unit = "saved", val = function(g) return math.floor(g.saved / 10000) end })
+    add({ id = "penny" .. i, icon = "INV_Misc_Coin_05", name = "Penny Pincher", tier = ROMAN[i], desc = "Save %dg against the plain plan.", goal = n, unit = "saved", val = function(g) return math.floor(g.saved / 10000) end })
 end
 for i, n in ipairs({ 1000, 2000, 3000 }) do
     add({ id = "wholesale" .. i, icon = "INV_Misc_Bag_10", name = "Wholesaler", tier = ROMAN[i], desc = "Spend %dg on route materials, recipes and training.", goal = n, unit = "gold", val = function(g) return math.floor(g.spent / 10000) end })
@@ -59,6 +59,8 @@ add({ id = "angler", icon = "Trade_Fishing", name = "Angler", desc = "Reach 300 
 add({ id = "contractor", icon = "INV_Scroll_03", name = "Contractor", desc = "Complete %d supply orders (writs).", goal = 10, unit = "orders", val = function(g) return g.orders end })
 add({ id = "midnight", icon = "Spell_Shadow_Twilight", name = "Midnight Anvil", desc = "Craft something between midnight and 1 a.m. server time.", goal = 1, flag = true, secret = true })
 add({ id = "bookworm", icon = "INV_Misc_Book_07", name = "Bookworm", desc = "Know %d recipes on one character.", goal = 100, val = function(g) return g.maxKnown end, secret = true })
+-- the author: a nod to the Russian "300" rhyme; the text stays clean, players who know it get it
+add({ id = "tractor", icon = "Ability_Mount_MechaStrider", name = "Tractor Driver", desc = "Know %d recipes on one character. You know the rest.", goal = 300, val = function(g) return g.maxKnown end, secret = true })
 add({ id = "bigticket", icon = "INV_Misc_Coin_04", name = "Big Ticket", desc = "Spend 50g on the route in a single purchase.", goal = 1, flag = true, secret = true })
 
 -- ---------- facts across the account ----------
@@ -105,7 +107,7 @@ local function collect()
         if type(j) == "table" then
             local tot = ns.JourneyTotal(j)
             spent = spent + tot
-            if j.done and j.guide then saved = saved + math.max(0, j.guide - tot) end
+            if j.done and j.plain then saved = saved + math.max(0, j.plain - tot) end
         end
     end
     local n = 0
@@ -145,6 +147,7 @@ function ns.AchShare(id)
         target = CraftPathDB.achWhisper
         if type(target) ~= "string" or target == "" then print(ns.CHAT .. ns.Tr("Type a name to whisper first.")); return false end
     end
+    if ns.ChatLocked and ns.ChatLocked() then print(ns.CHAT .. ns.Tr("Chat is locked in combat and in instances: share it later.")); return false end
     return pcall(SendChatMessage, ns.AchShareLine(id), chan, nil, target)
 end
 
@@ -196,7 +199,7 @@ ns.Log = function(e, ...)
     origLog(e, ...)
     if type(e) ~= "table" or not CraftPathDB then return end
     if e.k == "craft" then ns.Try("achievements", onCraft, e)
-    elseif e.k == "journey" then ns.Try("achievements", ns.AchRefresh) end -- a profession reached 300: its savings vs the guide
+    elseif e.k == "journey" then ns.Try("achievements", ns.AchRefresh) end -- a profession reached 300: its savings vs the plain plan
 end
 
 -- zone changes: the trip log a finished stage reads (No Detours, One Trip)
@@ -281,7 +284,7 @@ ev:SetScript("OnEvent", function(_, e, a1)
     if not (CraftPathDB and CraftPathCharDB) then return end
     if e == "ZONE_CHANGED_NEW_AREA" then ns.Try("achievements", zoneChanged)
     elseif e == "QUEST_TURNED_IN" then
-        if ns.WRITS and ns.WRITS[a1] then ns.Try("achievements", function() local _, p = DB(); p.orders = (p.orders or 0) + 1; ns.AchEvaluate() end) end
+        if ns.WRITS and not ns.Secret(a1) and ns.WRITS[a1] then ns.Try("achievements", function() local _, p = DB(); p.orders = (p.orders or 0) + 1; ns.AchEvaluate() end) end
     elseif e == "PLAYER_LOGIN" then
         ns.Try("achievements", zoneChanged)
         C_Timer.After(3, function() ns.Try("achievements", ns.AchRefresh) end) -- professions are readable a moment after login

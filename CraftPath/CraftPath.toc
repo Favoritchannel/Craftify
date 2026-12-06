@@ -6,7 +6,7 @@
 ## Notes-ruRU: Самая дешёвая прокачка профессии по сегодняшним ценам: что крафтить сейчас, что учить и пропускать у тренера, что где покупать, сколько стоит каждый отрезок (и его очки Legacy), и редкие рецепты, о которых мало кто знает.
 ## Notes-ukUA: Найдешевша прокачка професії за сьогоднішніми цінами: що крафтити зараз, що вчити й пропускати в тренера, що де купувати, скільки коштує кожен відрізок (і його очки Legacy), та рідкісні рецепти, про які мало хто знає.
 ## Author: Favoritchannel
-## Version: 1.4
+## Version: 2.0
 ## IconTexture: Interface\AddOns\CraftPath\media\craftify_icon
 ## AddonCompartmentFunc: CraftPath_Toggle
 ## SavedVariables: CraftPathDB
@@ -14,21 +14,19 @@
 
 Data_Recipes.lua
 Data_FactionRecipes.lua
-Data_Sources.lua
 Data_Items.lua
 Data_Drops.lua
 Data_Factions.lua
 Data_Reputation.lua
 Data_Writs.lua
 Data_Zones.lua
-Data_Names.lua
+Data_Travel.lua
 Data_Trainers.lua
 Data_Fishing.lua
 Data_FishPlaces.lua
 Data_Farm.lua
 Data_DE.lua
 Data_PatternPrices.lua
-Data_Guides.lua
 Data_Cast.lua
 Locale.lua
 Theme.lua
@@ -59,3 +57,4 @@ AchievementsUI.lua
 Cooldowns.lua
 CraftTime.lua
 ReportUI.lua
+Onboarding.lua

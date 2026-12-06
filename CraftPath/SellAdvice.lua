@@ -15,31 +15,37 @@ function ns.AHDeposit(vendor, hours)
     return math.floor(vendor * 0.15 * (hours or ns.AH_HOURS) / 12)
 end
 
--- pure: lowest listing, vendor price, market sales a day, how many you hold, how many you already posted (Ledger)
--- -> nil, or { each (net a unit), vendor, lowest, deposit, sold, post (now), rest (to a vendor), gain }
-function ns.AHSellCalc(lowest, vendor, sold, count, pending)
+-- pure: lowest listing, vendor price, market sales a day, how many you hold, how many you already posted (Ledger),
+-- mineDay = your own measured sales a day (Ledger.lua SellThrough, enough sales) in place of a share of the market's
+-- -> nil, or { each (net a unit), vendor, lowest, deposit, sold, post (now), rest (to a vendor), gain, measured }
+function ns.AHSellCalc(lowest, vendor, sold, count, pending, mineDay)
     vendor, sold, count, pending = vendor or 0, sold or 0, count or 0, pending or 0
     if type(lowest) ~= "number" or lowest <= ns.AH_UNDERCUT or count <= 0 then return nil end
     local deposit = ns.AHDeposit(vendor)
     local each = math.floor((lowest - ns.AH_UNDERCUT) * (1 - ns.CUT)) - deposit
     if each < math.max(2 * vendor, vendor + 50) then return nil end -- the gap is too small to bother
-    if sold < ns.SELL_MIN_SOLD then return nil end -- no real market: one sale a week
-    local mine = math.max(1, math.floor(sold * ns.AH_SHARE + 0.5))
+    if sold < ns.SELL_MIN_SOLD and not mineDay then return nil end -- no real market: one sale a week
+    local mine = math.max(1, math.floor((mineDay or sold * ns.AH_SHARE) + 0.5))
     local post = math.min(count, ns.AH_DAYS * mine - pending) -- what you already listed eats the same demand
     if post < 1 then return nil end
     return { each = each, vendor = vendor, lowest = lowest, deposit = deposit, sold = sold, mine = mine, post = post,
-             rest = count - post, gain = (each - vendor) * post, pending = pending }
+             rest = count - post, gain = (each - vendor) * post, pending = pending, measured = mineDay ~= nil }
 end
 
 -- an item in your bags with the plan's prices
 function ns.SellAdvice(id, count, ctx)
     ctx = ctx or (ns.plan and ns.plan.ctx)
     if not (ctx and type(id) == "number" and id > 0 and ctx.auctionPrice) then return nil end
+    local st = ns.SellThrough and ns.SellThrough(id)
     return ns.AHSellCalc(ctx.auctionPrice(id), ctx.vendorSell(id), ctx.soldPerDay and ctx.soldPerDay(id) or 0, count,
-        ns.LedgerPostedOf and ns.LedgerPostedOf(id) or 0)
+        ns.LedgerPostedOf and ns.LedgerPostedOf(id) or 0, st and st.enough and st.perDay or nil)
 end
 
 function ns.SellAdviceText(name, a)
+    if a.measured then
+        return string.format(ns.Tr("Sell %s at the auction: ~%s each (vendor %s) — post %d of %d now, your sales ~%d a day"),
+            name, ns.Money(a.each), ns.Money(a.vendor), a.post, a.post + a.rest, a.mine) .. (a.rest > 0 and ns.Tr("; the rest to a vendor") or "")
+    end
     return string.format(ns.Tr("Sell %s at the auction: ~%s each (vendor %s) — post %d of %d now, ~%d sell a day"),
         name, ns.Money(a.each), ns.Money(a.vendor), a.post, a.post + a.rest, a.sold)
         .. (a.rest > 0 and ns.Tr("; the rest to a vendor") or "")

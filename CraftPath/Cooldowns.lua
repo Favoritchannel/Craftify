@@ -87,7 +87,7 @@ local ADVICE = { sell = "sell at the AH", keep = "keep: your route uses it", gui
 
 -- ---------- 1. quest: an optional group at the end, never above the route's work (Quest.lua: q.cooldowns) ----------
 -- the cooldown recipes of this profession your skill now reaches and you don't know: learnable ones first, best profit
-function ns.CooldownUnlocks(line, skill, known, ctx, have)
+function ns.CooldownUnlocks(line, skill, known, ctx, have, max)
     known, have = known or {}, have or ns.Have
     local out = {}
     for spell, r in pairs(cooldownRecipes()) do
@@ -105,7 +105,7 @@ function ns.CooldownUnlocks(line, skill, known, ctx, have)
         if (a.profit or -math.huge) ~= (b.profit or -math.huge) then return (a.profit or -math.huge) > (b.profit or -math.huge) end
         return a.spell < b.spell
     end)
-    while #out > 3 do table.remove(out) end
+    while #out > (max or 3) do table.remove(out) end
     return out
 end
 local function whereOf(spell, r, ctx)
@@ -165,7 +165,7 @@ local function remaining(spell, r) -- seconds left; nil when the client can't te
         local info = safe(C_Spell.GetSpellCooldown, spell)
         if type(info) == "table" then start, dur = info.startTime, info.duration end
     elseif GetSpellCooldown then start, dur = safe(GetSpellCooldown, spell) end
-    if not start then return nil end
+    if not start or ns.Secret(start, dur) then return nil end -- secret in combat (Forever): the stored timer stays
     if (dur or 0) <= 1.5 then return 0 end -- the global cooldown is not a craft cooldown
     return math.max(0, start + dur - (safe(GetTime) or 0))
 end
@@ -244,13 +244,99 @@ function ns.CooldownOverview(out)
     out[#out + 1] = { kind = "hint", text = line }
 end
 
+-- ---------- 3. mastered: the target reached (Alchemy 300/300) - the cooldowns become the Quest tab and the tracker ----------
+local makerOf = {} -- tool item -> the recipe of its line that makes it (Philosopher's Stone 9149: 11459), false = none
+local function maker(id, line)
+    if makerOf[id] == nil then
+        makerOf[id] = false
+        for spell, r in pairs(ns.RECIPES or {}) do if r[2] == id and r[1] == line and not r.cooldown then makerOf[id] = spell; break end end
+    end
+    return makerOf[id] or nil
+end
+-- nil while the route still has work; me (tests): { skill, max, known, have }
+function ns.Mastered(me)
+    local plan, st = ns.plan, ns.state or {}
+    if not plan or plan.line == ns.FISHING then return nil end
+    me = me or {}
+    local skill = me.skill or st.skill or 0
+    if skill <= 0 or skill < (plan.to or math.huge) then return nil end
+    local known, have = me.known or (CraftPathCharDB and CraftPathCharDB.known) or {}, me.have or ns.Have
+    local ctx = plan.ctx or ns.Ctx(true)
+    local m = { line = plan.line, skill = skill, max = me.max or st.max or skill, known = known, ctx = ctx, tools = {}, timers = {},
+                unlocks = ns.CooldownUnlocks(plan.line, skill, known, ctx, have, 6) }
+    local seen = {}
+    local function needTools(spell) -- what the craft needs and you don't carry (transmutes: the Philosopher's Stone)
+        for _, t in ipairs(not cooldownRecipes()[spell].item and ns.ToolItems and ns.ToolItems(spell) or {}) do
+            if not seen[t] and (have(t) or 0) <= 0 then seen[t] = true; m.tools[#m.tools + 1] = { id = t, spell = maker(t, plan.line) } end
+        end
+    end
+    local mine = CraftPathDB and CraftPathDB.cooldowns and CraftPathDB.cooldowns[charKey()] or {}
+    for spell, r in pairs(cooldownRecipes()) do
+        local knows = r.item and (have(r.item) or 0) > 0 and skill >= r[4] or (not r.item and known[spell])
+        if r[1] == plan.line and knows then
+            local e = mine[spell]
+            m.timers[#m.timers + 1] = { spell = spell, left = type(e) == "table" and math.max(0, e.t - time()) or nil }
+            needTools(spell)
+        end
+    end
+    table.sort(m.timers, function(a, b) return a.spell < b.spell end)
+    for _, o in ipairs(m.unlocks) do needTools(o.spell) end
+    return m
+end
+local function timerText(t)
+    local nm = recipeName(t.spell, cooldownRecipes()[t.spell])
+    if not t.left then return string.format(ns.Tr("%s: timer not read yet (open the profession window)"), nm) end
+    if t.left <= 0 then return "|cff7fd17f" .. string.format(ns.Tr("%s: ready"), nm) .. "|r" end
+    return string.format(ns.Tr("%s: ready in %s"), nm, ns.CooldownLeftText(t.left))
+end
+local function toolText(t, m)
+    local r = t.spell and ns.RECIPES[t.spell]
+    local head = string.format(ns.Tr("%s: these crafts need it (it stays in your bags)"), itemName(t.id))
+    if not r then return head, string.format(ns.Tr("Get it from: %s"), whereOf(nil, { item = t.id }, m.ctx)) end
+    local reag, cost = {}, 0
+    for k = 1, #(r[10] or {}), 2 do
+        reag[#reag + 1] = itemName(r[10][k]) .. " ×" .. r[10][k + 1]
+        local p = m.ctx.buy(r[10][k]); cost = cost and p and cost + p * r[10][k + 1] or nil
+    end
+    local mats = table.concat(reag, ", ") .. " (~" .. (cost and money(cost) or "?") .. ")"
+    if m.known[t.spell] then return head, string.format(ns.Tr("Craft it: %s"), mats) end
+    local learn = ns.LearnCost(t.spell, r, m.ctx)
+    return head, string.format(ns.Tr("Learn %s from %s (%s), then craft it at skill %d: %s"), r[8] == "i" and itemName(r[9]) or recipeName(t.spell, r),
+        whereOf(t.spell, r, m.ctx), learn and learn > 0 and money(learn) or "?", r[4], mats)
+end
+function ns.MasteredRows(out, m) -- UI.lua, Quest tab: the route is done
+    out[#out + 1] = { kind = "head", text = "Profession mastered", tipTitle = "Profession mastered",
+        tipText = "The route is done. Crafts with a cooldown keep earning: learn them once, then craft each time the timer is ready." }
+    out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Skill %d/%d: the goal is reached. What's left: cooldown crafts."), m.skill, m.max) }
+    for _, t in ipairs(m.tools) do local a, b = toolText(t, m); out[#out + 1] = { kind = "hint", h = 58, text = a .. "\n|cffa8977a" .. b .. "|r" } end
+    ns.CooldownQuestRows(out, { cooldowns = m.unlocks })
+    if m.timers[1] then
+        out[#out + 1] = { kind = "head", text = "Cooldown timers" }
+        for _, t in ipairs(m.timers) do out[#out + 1] = { kind = "hint", text = timerText(t) } end
+    end
+    local earn = ns.EarnRows and ns.EarnRows(out, m) -- the best vendor arbitrage as steps (Profit.lua)
+    if not (m.unlocks[1] or m.timers[1] or earn) then out[#out + 1] = { kind = "empty", text = "No cooldown craft for this profession: nothing left to do." } end
+end
+function ns.MasteredTrackerLines(m) -- UI.lua, the tracker: timers, then what to get, at most 6 lines
+    local lines = {}
+    for _, t in ipairs(m.timers) do lines[#lines + 1] = timerText(t) end
+    for _, t in ipairs(m.tools) do lines[#lines + 1] = "- " .. string.format(ns.Tr("Get %s first (the cooldown crafts need it)"), itemName(t.id)) end
+    for _, o in ipairs(m.unlocks) do
+        local r = cooldownRecipes()[o.spell]
+        lines[#lines + 1] = "- " .. string.format(ns.Tr(r.item and "Get %s: %s" or "Learn %s: %s"), recipeName(o.spell, r), whereOf(o.spell, r, m.ctx))
+    end
+    if ns.EarnTrackerLines then ns.EarnTrackerLines(lines, m) end -- Profit.lua
+    while #lines > 6 do table.remove(lines) end
+    return lines
+end
+
 -- ---------- events ----------
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "TRADE_SKILL_SHOW", "UNIT_SPELLCAST_SUCCEEDED", "BAG_UPDATE_COOLDOWN" }) do ev:RegisterEvent(e) end
 ev:SetScript("OnEvent", function(_, e, unit, _, spell)
     if not CraftPathDB then return end
     if e == "UNIT_SPELLCAST_SUCCEEDED" then
-        if issecretvalue and (issecretvalue(unit) or issecretvalue(spell)) then return end
+        if ns.Secret(unit, spell) then return end
         if unit == "player" and cooldownRecipes()[spell] then C_Timer.After(1, function() ns.Try("cooldowns", ns.CooldownScan, spell) end) end
     elseif e == "TRADE_SKILL_SHOW" then
         C_Timer.After(1.5, function() ns.Try("cooldowns", ns.CooldownScan) end) -- after Core.lua has read the known recipes

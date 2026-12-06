@@ -36,6 +36,10 @@ The add-on folder and its saved variables are still called `CraftPath`. Players 
   - Once you start a chapter, its steps are committed.
   - A cheaper route is offered with "Show changes / Keep my plan". It is never swapped in silently.
   - A forced change can be undone.
+- **A plan that holds.** A committed stage keeps its steps through reloads, mail and bag changes. Only a finished price check or "Recalculate route" can offer a new plan, and you choose.
+- **Trips and flights.** Each stage gets one tour with the purchases in other towns on the way, timed with flight paths and boats.
+- **Live chance and leftovers.** The recipe colour from your window feeds the skill-up chance; a recipe gone grey is skipped; leftover materials become "keep crafting" rows.
+- **Bank, mail and pause.** It counts what's in your bank and mail, and `/craftify pause` stops every prompt until you resume.
 - **Ledger.** Spent, sold and net per profession (vendors, auction, trainers, recipes), per character and for all characters.
 - **Crafting time report.** Per stage: time spent crafting, crafts per minute, cost and time per skill point, and plan versus actual.
 - **Achievements.** 33 badges for levelling (Journeyman, Master, Penny Pincher, One Trip and more), each with a small toast.
@@ -83,7 +87,8 @@ Craftify gives information. It does not play for you.
 
 The game data is built **clean-room**, from these sources only:
 
-- **Your own game client.** `Collect.lua` records recipes, trainers and vendors as the game shows them in windows you open. Item, spell and zone names come from the client at run time.
+- **Your own game client.** `Collect.lua` records recipes (with the game's own source text), trainers, vendors, flight paths, loot and fishing catches as the game shows them, and your own sales feed the sales-a-day numbers. Item, spell and zone names come from the client at run time.
+- **Map positions** ship as VMaNGOS world coordinates; the game client turns them into map coordinates, so no zone-bounds table from anywhere else is used.
 - **The [VMaNGOS](https://github.com/vmangos/core) world database (GPL-2.0).** Used for drops, fishing and farming.
 - **[LibCrafts-1.0](https://github.com/refaim/LibCrafts-1.0) (MIT).** Used for classic recipe facts.
 
@@ -103,6 +108,7 @@ The data files (`CraftPath/Data_*.lua`) are generated locally and are **not in t
 | `/craftify fishmap` | Switches the fishing map overlay between always on and only while Fishing is picked |
 | `/craftify auctionator` | Sends the current shopping list to Auctionator |
 | `/craftify workshop` | Opens the Workshop window (optional, off by default) |
+| `/craftify pause` / `/craftify resume` | Pauses or resumes every prompt, banner and arrow |
 
 Everything else is in the window: the tabs, Settings, achievements (the medal) and the report (the "i").
 
@@ -115,6 +121,7 @@ CI checks every Lua file with `luac5.1` and runs the safety audit. The full test
 ## License and credits
 
 - Code: [MIT](LICENSE).
+- Release package (the code plus the data files generated from VMaNGOS): GPL-2.0, because of that data. The MIT code inside stays MIT.
 - Data credits: VMaNGOS (GPL-2.0) and LibCrafts-1.0 (MIT). See [NOTICE](NOTICE).
 - Fonts: PT Sans and Philosopher, under the SIL Open Font License (the licence texts are in `CraftPath/media/fonts/`).
 - Art: made for this project.

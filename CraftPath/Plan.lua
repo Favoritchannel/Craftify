@@ -85,6 +85,8 @@ ns.TRIP_COPPER = 10000 -- one round trip to another zone for a recipe taught or 
 ns.OWN_MIN = 5 -- spare stock takes the lead of the route only for this many points or more (review: the main flip source)
 ns.MAKE_BAND = 1.12 -- make-or-buy hysteresis (ctx.makeMemo, the player's own plans only)
 ns.MIN_CHANCE = 0.12 -- below this (8+ crafts a point) a nearly grey recipe isn't a real way up: count the point as a gap
+ns.DP_PICK, ns.LEGACY_REPAIR, ns.SWITCH_CRAFT = 2, true, 10 -- route v2 P5: the DP pick (2 = both pickers, the cheaper by the plan's own weight; 1 = DP only), the old repair passes, K6's switch in crafts
+ns.DP_CHANCE = true -- the DP prices points with ns.Chance (P1 for the DP only; D6 pass sim300: Enchanting -6%, Alchemy -1%, 0 flips)
 
 -- r = RECIPES entry: { line, item made, count, orange, yellow, green, grey, how, how value, reagents }
 function ns.Colour(r, skill)
@@ -99,8 +101,39 @@ end
 -- crafts to buy for a step: the average plus LUCK_Z standard deviations, capped at max(2 crafts, 15%) (the author, Engineering
 -- 207: mats for 35 Large Seaforium with ~22-26 needed; the auction is usually right there, a short step tops up instead)
 ns.MARGIN_SHARE, ns.MARGIN_MIN = 0.15, 2
-function ns.WithMargin(mean, var)
-    local m = math.min(ns.LUCK_Z * math.sqrt(var), math.max(ns.MARGIN_MIN, ns.MARGIN_SHARE * mean))
+-- route v2 P4: z from the cost of running short (newsvendor). cr = C_short / (C_short + C_over), z = the normal quantile
+-- of cr from this table (no math library), clamped to [0, 1.3]. Unknown costs: LUCK_Z.
+ns.Z_TABLE = { { 0.5, 0 }, { 0.55, 0.126 }, { 0.6, 0.253 }, { 0.65, 0.385 }, { 0.7, 0.524 }, { 0.75, 0.674 }, { 0.8, 0.842 },
+               { 0.84, 0.994 }, { 0.87, 1.126 }, { 0.89, 1.227 }, { 0.9, 1.282 }, { 0.9032, 1.3 } }
+ns.SHORT_NEAR = 25 -- x EFFORT = TravelCopper(60): running short where the source is next door costs a walk to the AH (sim300 A/B: 5, 25, 100)
+function ns.MarginZ(cShort, cOver)
+    if not (cShort and cOver) or cShort <= 0 then return ns.LUCK_Z end
+    if cOver <= 0 then return 1.3 end -- a spare unit loses nothing: buy for bad luck
+    local cr, T = cShort / (cShort + cOver), ns.Z_TABLE
+    if cr <= T[1][1] then return 0 end
+    for i = 2, #T do
+        if cr <= T[i][1] then local a, b = T[i - 1], T[i]; return a[2] + (b[2] - a[2]) * (cr - a[1]) / (b[1] - a[1]) end
+    end
+    return 1.3
+end
+-- a step's z, once per plan (stored in st.z, kept by TrimSteps): C_short = the return trip to the dearest-to-reach source
+-- from the planned craft zone (ctx.home, never where you stand: S14), SHORT_NEAR x EFFORT when it is there; C_over = what a
+-- spare craft's materials lose (price - ResaleNet). nil (LUCK_Z) without a home.
+function ns.StepZ(parts, ctx)
+    if not (ctx and ctx.home and parts and parts[1]) then return nil end
+    local short, over = ns.SHORT_NEAR * ns.EFFORT, 0
+    for _, pt in ipairs(parts) do
+        if pt.source == "vendor" then short = math.max(short, (ns.VendorTrip(pt.id, ctx.faction, ctx.home))) end
+        over = over + (pt.price or 0) * pt.count - (pt.id > 0 and ns.ResaleNet(pt.id, pt.count, ctx) or 0)
+    end
+    return ns.MarginZ(short, over)
+end
+-- the author's floor: an uncertain step of 3+ crafts carries at least one spare craft (once per step: a recount re-derives it, it
+-- never stacks); the cap max(2 crafts, 15%) stays
+ns.MARGIN_FLOOR = 1
+function ns.WithMargin(mean, var, z)
+    local m = math.min((z or ns.LUCK_Z) * math.sqrt(var), math.max(ns.MARGIN_MIN, ns.MARGIN_SHARE * mean))
+    if var > 0 and mean >= 3 then m = math.max(m, ns.MARGIN_FLOOR) end
     return math.ceil(mean + m - 1e-9)
 end
 -- The prior (the author's log 12-05, 399 yellow/green Engineering + Enchanting crafts): the straight line (grey - skill) /
@@ -131,10 +164,19 @@ function ns.ChanceAdjBuild()
         end
     end
 end
+-- route v2 K7 (chanceV): the factors the planner reads are frozen; new crafts wait in chanceObs and are merged only at a
+-- breakpoint (Core.lua ns.Breakpoint). The frozen set is saved, so a /reload reads the same factors.
+function ns.ChanceMerge()
+    ns.ChanceAdjBuild()
+    if CraftPathDB then CraftPathDB.chanceFrozen = ns.chanceAdj end
+end
 function ns.Chance(r, skill)
     local p = ns.ChancePrior(r, skill)
     if p <= 0 or p >= 1 then return p end
-    if not ns.chanceAdj then ns.ChanceAdjBuild() end
+    if not ns.chanceAdj then
+        local fz = CraftPathDB and CraftPathDB.chanceFrozen
+        if type(fz) == "table" then ns.chanceAdj = fz else ns.ChanceMerge() end
+    end
     local f = ns.chanceAdj[r[1]] and ns.chanceAdj[r[1]][band(p)]
     return f and math.min(1, p * f) or p
 end
@@ -148,8 +190,7 @@ function ns.ChanceLearn(r, before, after)
     CraftPathDB.chanceObs[r[1]] = L
     local o = L[band(p)] or { 0, 0, 0 }
     L[band(p)] = o
-    o[1], o[2], o[3] = o[1] + 1, o[2] + (after > before and 1 or 0), o[3] + p
-    ns.chanceAdj = nil -- rebuilt on the next read
+    o[1], o[2], o[3] = o[1] + 1, o[2] + (after > before and 1 or 0), o[3] + p -- pending until the next breakpoint (K7)
 end
 -- the crafts already in the log teach once (the log keeps skill before / after of every craft since 12-04)
 function ns.ChanceBackfill()
@@ -158,6 +199,66 @@ function ns.ChanceBackfill()
     for _, e in ipairs(CraftPathDB.log) do
         if e.k == "craft" and ns.RECIPES[e.spell or 0] then ns.ChanceLearn(ns.RECIPES[e.spell], e.before, e.after) end
     end
+end
+
+-- route v2 P2: a recipe's colour skills {orange, yellow, green, grey}: the game's grey (maxTrivialLevel, kept in greyLog
+-- when it differs from ours, Core.lua readOpen) over the data. shortcut: no colorLog fit yet, upgrade once logs hold enough
+function ns.Thresholds(spell, r)
+    r = r or ns.RECIPES[spell]
+    local gl = CraftPathDB and type(CraftPathDB.greyLog) == "table" and CraftPathDB.greyLog[spell]
+    local grey = type(gl) == "table" and type(gl[1]) == "number" and gl[1] > r[5] and gl[1] or r[7]
+    return { r[4], r[5], math.min(r[6], grey), grey }
+end
+-- P1b/P2: what the game shows at skill s. ns.gameColour[spell] = {skill, relativeDifficulty} (0 orange .. 3 grey) read
+-- while the profession window is open; CraftPathCharDB.greyHere[spell] = {skill, at, ups}: grey here (game or miss streak)
+ns.P_KEEP, ns.GREY_P = 0.15, 0.001
+ns.gameColour = ns.gameColour or {}
+function ns.ObservedChance(spell, s)
+    local r = ns.RECIPES[spell]
+    if not r then return nil end
+    local th = ns.Thresholds(spell, r)
+    local all = CraftPathCharDB and type(CraftPathCharDB.greyHere) == "table" and CraftPathCharDB.greyHere
+    local gh = all and all[spell]
+    if type(gh) == "table" then
+        if s > th[4] + 5 then all[spell] = nil -- expires at the data's grey + 5
+        elseif s >= (gh.skill or math.huge) then return 0 end
+    end
+    local gc = ns.gameColour[spell]
+    if not (gc and gc[1] == s) then return nil end
+    if gc[2] == 3 then return 0 end
+    if gc[2] == 2 then return 0.25 - 0.15 * math.min(1, math.max(0, (s - th[3]) / math.max(1, th[4] - th[3]))) end
+    return gc[2] == 1 and 0.75 or gc[2] == 0 and 1 or nil
+end
+-- P1b live chance = min(frozen, observed): live quantities and text only (top-up D, overshoot k, "about 1 in N"), never structure
+function ns.LiveChance(spell, s, r)
+    local p = ns.Chance(r or ns.RECIPES[spell], s)
+    local o = ns.ObservedChance(spell, s)
+    return o and math.min(p, o) or p
+end
+-- P2 fallback when the game shows no colour at this skill: a miss streak the frozen chance makes nearly impossible
+-- (chance capped at 0.9: 3 misses there, 5 at 0.75; none below 0.75). Points from the recipe count towards the clear (Breakpoint)
+function ns.GreyStreak(spell, r, before, after)
+    if not (CraftPathCharDB and r and before and after) then return end
+    CraftPathCharDB.greyHere = type(CraftPathCharDB.greyHere) == "table" and CraftPathCharDB.greyHere or {}
+    local gh = CraftPathCharDB.greyHere
+    ns.missRun = ns.missRun or {}
+    if after > before then
+        ns.missRun[spell] = nil
+        if type(gh[spell]) == "table" then gh[spell].ups = (gh[spell].ups or 0) + 1 end
+        return
+    end
+    local gc = ns.gameColour[spell]
+    local p = math.min(ns.Chance(r, before), 0.9)
+    if (gc and gc[1] == before) or p < 0.75 or gh[spell] then ns.missRun[spell] = nil; return end
+    local m = ns.missRun[spell]
+    if not (m and m.skill == before) then m = { skill = before, n = 0 }; ns.missRun[spell] = m end
+    m.n = m.n + 1
+    if (1 - p) ^ m.n <= ns.GREY_P + 1e-12 then gh[spell] = { skill = before, at = time and time() or 0, ups = 0 } end
+end
+-- K4: grey-here clears only at a breakpoint, after 2 points from that recipe
+function ns.GreyClear()
+    local gh = CraftPathCharDB and type(CraftPathCharDB.greyHere) == "table" and CraftPathCharDB.greyHere
+    for spell, e in pairs(gh or {}) do if type(e) ~= "table" or (e.ups or 0) >= 2 then gh[spell] = nil end end
 end
 
 -- speed: the spells of each profession, sorted by spell ID (council rule 8: the same inputs give the same answer, never
@@ -176,8 +277,8 @@ end
 ns.LineSpells = lineSpells
 -- skill-ups per craft of a step: its own chance plus the in-between crafts' (powder made for the dynamite), the way LevelPlan
 -- picks and counts them (QA 12-05: TrimSteps counted the main recipe alone, 3946 x13 -> x29 -> x12). 0 when the main is grey.
-function ns.StepChance(r, subs, x)
-    local p = ns.Chance(r, x)
+function ns.StepChance(r, subs, x, live) -- live = the step's spell: its own chance is ns.LiveChance (quantities only, P1b)
+    local p = live and ns.LiveChance(live, x, r) or ns.Chance(r, x)
     if p <= 0 then return p end
     for _, sb in ipairs(subs or NONE) do p = p + sb.n * ns.Chance(sb.r, x) end
     return p
@@ -185,7 +286,7 @@ end
 -- in-between items you make for a recipe (bolts, modulators, powder) from its RecipeCost parts: per craft, n crafts of each
 function ns.SubsOf(parts)
     local subs = {}
-    for _, pt in ipairs(parts or NONE) do if pt.sub then subs[#subs + 1] = { r = ns.RECIPES[pt.sub], n = pt.count / math.max(1, ns.RECIPES[pt.sub][3] or 1) } end end
+    for _, pt in ipairs(parts or NONE) do if pt.sub then subs[#subs + 1] = { r = ns.RECIPES[pt.sub], n = pt.count / math.max(1, ns.RECIPES[pt.sub][3] or 1), spell = pt.sub } end end
     return subs
 end
 -- what an item you own is worth (stability rule 4): what selling it gets back (auction share or vendor), never more than
@@ -196,6 +297,9 @@ function ns.ResaleValue(id, ctx)
     return b and math.min(v, b) or v
 end
 -- a tie between two recipes (rule 8): the one already on your route, then the lower spell ID
+-- K3: scores compare by bucket (copper per point, 1/100 c wide); -inf (a committed point) stays -inf
+ns.SCORE_Q = 0.01
+function ns.Bucket(x) if x == -math.huge or x == math.huge then return x end return math.floor(x / ns.SCORE_Q) end
 function ns.TieWins(a, b, prefer)
     local pa, pb = prefer and prefer[a] or false, prefer and prefer[b] or false
     if pa ~= pb then return pa end
@@ -242,6 +346,7 @@ local function teachesHere(spell, r, ctx)
     end
     return false
 end
+ns.TeachesHere = teachesHere -- Core.lua: a commitment in a far zone
 
 -- cost of one craft and its parts { id, count, price, source, sub }; missing = a reagent can't be bought or made.
 -- A reagent of your own profession (bolts, bars) is made when that is cheaper; another profession's only when
@@ -264,6 +369,9 @@ function ns.RecipeCost(r, ctx, depth)
         -- never a cooldown recipe as an in-between item (review: Mooncloth "made" 68 times, Tailoring's cost hid ~150g)
         if sub and sub[1] == r[1] and not sub.cooldown and (not ctx.known or ctx.known[spell] or sub[8] == "s" or ns.LearnCost(spell, sub, ctx)) then
             local c, _, miss = ns.RecipeCost(sub, ctx, depth + 1)
+            -- an unknown pattern costs its price, spread over 5 made like a step's recipe (the author's friend: Fine Leather Gloves made
+            -- with no pattern); Shopping lists the pattern, Quest says buy it and learn it
+            if sub[8] == "i" and ctx.known and not ctx.known[spell] then c = c + (ns.LearnCost(spell, sub, ctx) or 0) / 5 * sub[3] end
             local make = not miss and (not price or c / sub[3] < price + (share or 0))
             -- make or buy keeps its last answer unless the other side is 12% better (stress F9: bolts flipped at price noise)
             local mm = ctx.makeMemo
@@ -360,12 +468,41 @@ function ns.Alternatives(line, skill, ctx, n, planned)
             end
         end
     end
-    table.sort(out, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.spell < b.spell end)
+    -- K3: bucketed score, then the route's recipe, then the lower ID (a strict order: no "within a tolerance" compare)
+    for _, o in ipairs(out) do o.b = ns.Bucket(o.score) end
+    table.sort(out, function(a, b)
+        if a.b ~= b.b then return a.b < b.b end
+        local pa, pb = planned and planned[a.spell] and true or false, planned and planned[b.spell] and true or false
+        if pa ~= pb then return pa end
+        return a.spell < b.spell
+    end)
     while #out > (n or 4) do table.remove(out) end
     return out
 end
 
-function ns.LevelPlan(line, from, to, ctx)
+-- route v2 S4: the deciding term of "why this recipe here", from the plan's own decision (its rule, the commitment, the
+-- stay multipliers, the top-3 costs), never one fixed sentence. alts = ns.Alternatives at that skill (cheapest first).
+function ns.WhyTerm(st, plan, alts)
+    local t = plan and plan.total or NONE
+    local rec = CraftPathCharDB and type(CraftPathCharDB.route) == "table" and CraftPathCharDB.route[plan and plan.line or 0]
+    local c = type(rec) == "table" and rec.committed
+    if st.over then return "leftovers of the step before" end
+    if st.own or t.own == st.spell then return "materials you already have" end
+    if t.finish and st.from < t.finish then return "finishes the rank with what you have" end
+    if type(c) == "table" and st.from < (c["until"] or 0) then return "you bought for it: the stage stays" end
+    if t.rules and (tostring(t.rules) .. " "):find(">" .. st.spell .. " ", 1, true) then return "a short step was folded into it" end
+    local top, mine = alts and alts[1], nil
+    for _, a in ipairs(alts or NONE) do if a.spell == st.spell then mine = a end end
+    if not top or top.spell == st.spell then return "least gold lost per skill point" end
+    if mine and top.learn > 0 and mine.learn == 0 then return "already known: no fee or trip" end
+    if type(rec) == "table" and type(rec.spells) == "table" then
+        for _, sp in ipairs(rec.spells) do if sp == st.spell then return "your route: a switch costs more than it saves" end end
+    end
+    return "cheaper over its whole step (fees and trips counted once)"
+end
+
+ns.DP_EDGE = 0.02 -- DP_PICK = 2: the DP's plan replaces the walk's only when its own weight is 2%+ lower (ties keep the walk)
+local function planOne(line, from, to, ctx, how) -- how = "walk" / "dp" (ns.LevelPlan, DP_PICK = 2), nil = the flags
     local steps, learned, gaps, slowAt = {}, {}, {}, {}
     local candidates = {}
     -- every profession (the author): the capital you stand in is the base (else your home capital; Cooking without either: all
@@ -373,14 +510,30 @@ function ns.LevelPlan(line, from, to, ctx)
     -- another zone costs one round trip (TRIP_COPPER) until the route goes there; one trip serves all its needs there.
     -- A recipe with no teacher on the way still wins when nothing here comes within a trip's cost.
     local caps = ctx.faction and ns.CAPITALS and ns.CAPITALS[ctx.faction] or {}
-    local base = (ctx.here and caps[ctx.here] and ctx.here) or ctx.home
+    -- standing in a far zone (the author at Rogvar, Swamp of Sorrows): that zone is the base, a capital's recipe is a far trip back
+    -- shortcut: auction materials still count as reachable from there (no AH trip modelled); bought before the trip (Quest.lua trip bundle)
+    local far = ctx.here and ctx.here ~= "" and not caps[ctx.here] and ns.ZONE_MAP and ns.ZONE_MAP[ctx.here] and true or false
+    local base = (ctx.here and (caps[ctx.here] or far) and ctx.here) or ctx.home
     local onWay = (base or line == 185) and ctx.faction and {}
+    local rankAt, rankVisit, mmax = {}, {}, math.max -- skill -> the far rank trainer's zone, on the way from that skill
     if onWay then
         for z in pairs(caps) do if not base or z == base then onWay[z] = true end end
+        if far then onWay[base] = true end
         for _, cap in ipairs(ns.RANK_CAPS) do
-            if ns.RankSpecial and from <= cap - 75 and to > cap - 75 then
-                local _, p = ns.RankSpecial(line, cap, ctx.faction)
-                if p then onWay[p.zone] = true end
+            if from <= cap - 75 and to > cap - 75 then
+                local sp, p
+                if ns.RankSpecial then sp, p = ns.RankSpecial(line, cap, ctx.faction) end
+                if p then onWay[p.zone] = true
+                elseif not sp and ns.NearestTrainers then -- the rank taught only outside your capitals (Artisan Alchemy: Rogvar): his zone is on the way
+                    local ts, inCap = ns.NearestTrainers(line, cap, 8, nil, cap), false
+                    for _, t in ipairs(ts) do inCap = inCap or caps[t[3]] or false end
+                    if ts[1] and not inCap then -- from the rank on, not before (sim: Tailoring 170)
+                        rankAt[mmax(from, cap - 75)] = ts[1][3]
+                        -- his recipes come free only if that visit can teach them (T4: Engineering went to Tanaris at 200
+                        -- for the rank and again at 250 for Dense Blasting Powder)
+                        rankVisit[ts[1][3]] = ns.RankMin and ns.RankMin(line, cap) or cap - 75 -- not from `from`: a re-plan must not move it (sim flip at 225)
+                    end
+                end
             end
         end
     end
@@ -414,13 +567,21 @@ function ns.LevelPlan(line, from, to, ctx)
     -- and then its zone is on the way for every later step.
     local function tripsOf(r, spell, learn, parts)
         local out, seen = {}, {}
-        local function add(zs, cost) if cost > 0 and not seen[zs[1]] then seen[zs[1]] = true; out[#out + 1] = { z = zs, cost = cost } end end
-        local az = learn > 0 and awayZones(r, spell)
-        if az then
+        local function add(zs, cost) if cost > 0 and not seen[zs[1]] then seen[zs[1]] = true; out[#out + 1] = { z = zs, cost = cost }; return out[#out] end end
+        local function teacher(rr, sp, fee) -- the trip to its teacher, with the skill it can be learned at
+            local az = fee > 0 and awayZones(rr, sp)
+            if not az then return end
             local t
-            for _, z in ipairs(az) do local c = ns.TripCost(z, ctx.faction, base, ctx.me, true); if not t or c < t then t = c end end
-            add(az, base and t or ns.TRIP_COPPER)
+            for _, z in ipairs(az) do
+                -- a pattern vendor pays the real trip (T5); a trainer too in Fast (T4: time is what Fast saves)
+                local c = ns.TripCost(z, ctx.faction, base, ctx.me, rr[8] == "t" and not ns.TRIP_HONEST)
+                if far and c > 0 then c = math.max(c, ns.TRIP_FAR) end -- from a far zone every other zone is a far trip
+                if not t or c < t then t = c end
+            end
+            local e = add(az, base and t or ns.TRIP_COPPER)
+            if e then e.learnAt = ns.LearnReq and ns.LearnReq(sp, rr) or rr[4] end
         end
+        teacher(r, spell, learn)
         local function mats(ps, d)
             for _, pt in ipairs(ps) do
                 if pt.source == "vendor" and not (ctx.have and ctx.have(pt.id) > 0) then
@@ -478,12 +639,87 @@ function ns.LevelPlan(line, from, to, ctx)
     local MIN_CHANCE, SPREAD, STICKY, prefer, mmax, mmin = ns.MIN_CHANCE, ns.LEARN_SPREAD, ns.STICKY, ctx.prefer, math.max, math.min
     local onWay0, byspell, commitAt, hold, HOLD = onWay, {}, ctx.commitAt, ctx.hold, ns.HOLD
     for _, cand in ipairs(candidates) do byspell[cand.spell] = cand end
-    -- one pass over the points; force = that candidate for every point below E. Returns crafts per spell below E.
-    local function walk(force, E)
+    local chapterAt = {} -- a far trip's zones count as on the way until the chapter ends (rank caps), its neighbours too (T5)
+    for _, cap in ipairs(ns.RANK_CAPS) do chapterAt[cap] = true end
+    -- at = the skill of that visit (walk, Fast): a trainer there teaches only what that skill allows, so a recipe learned
+    -- higher up needs another visit (T4 follow-up: Engineering went to Tanaris at 200, 245 and 260)
+    local function goes(on, z, at)
+        for _, z2 in ipairs(caps[z] and { z } or ns.TripMates(z)) do
+            local w = on[z2]
+            on[z2] = (w == true or not at) and true or (type(w) == "number" and math.max(w, at) or at)
+        end
+    end
+    -- route v2 P5 (behind ns.DP_PICK, off): the recipe of every point from one DP over (skill, recipe) instead of the greedy
+    -- per-point pick: best[s][c] = cost(s, c) + min(stay on c, best[s-1] of any c' + SW(c)), SW = its fee + its trips not on
+    -- the way + SWITCH_CRAFT crafts (the first recipe pays no SWITCH_CRAFT). Same chance line, grey-here, MIN_CHANCE, stay
+    -- multipliers and commitments as walk(). K3: candidates in spell order, bucketed compares, the incumbent wins a tie.
+    -- Returns path[s] = candidate or nil (no usable recipe: walk's last resort / gap).
+    local function dpPath()
+        local ghere = CraftPathCharDB and type(CraftPathCharDB.greyHere) == "table" and CraftPathCharDB.greyHere or NONE
+        local order = {}
+        for _, c in ipairs(candidates) do order[#order + 1] = c end
+        table.sort(order, function(a, b) return a.spell < b.spell end)
+        local SWC, Bk, HONEST = ns.SWITCH_CRAFT * ns.EFFORT, ns.Bucket, ns.TRIP_HONEST
+        local function sw(c, s) -- fee + the trips whose zones aren't on the way from s
+            local t = c.learn
+            for _, tr in ipairs(c.trips or NONE) do
+                local on = false
+                for _, z in ipairs(tr.z) do
+                    if onWay0 and onWay0[z] then on = true end
+                    -- T4 (D6 pass): the rank visit teaches only what its skill allows (Fast), as walk charges it (Engineering:
+                    -- Dense Blasting Powder, learned at 250, cost a 4th Tanaris trip the DP thought was free)
+                    for s2, rz in pairs(rankAt) do
+                        if rz == z and s2 <= s and not (HONEST and tr.learnAt and tr.learnAt > (rankVisit[z] or 0)) then on = true end
+                    end
+                end
+                if not on then t = t + tr.cost end
+            end
+            return t
+        end
+        local best, back = {}, {}
+        for s = from, to - 1 do
+            local pv, pc -- the cheapest recipe so far (bucket, then the lower spell)
+            for _, c in ipairs(order) do local v = best[c]; if v and (not pv or Bk(v) < Bk(pv)) then pv, pc = v, c end end
+            local nb, bk, any = {}, {}, false
+            local forced = commitAt and commitAt[s]
+            for _, c in ipairs(order) do
+                local r = c.r
+                local gh = ghere[c.spell]
+                if c.lo <= s and s < r[7] and not c.banned and not (gh and s >= (gh.skill or math.huge)) then
+                    local chance = ns.DP_CHANCE and ns.DP_CHANCE ~= 0 and ns.Chance(r, s) or (s < r[5] and 1 or (r[7] - s) / mmax(1, r[7] - r[5]))
+                    if chance >= MIN_CHANCE then
+                        for _, sb in ipairs(c.subs or NONE) do chance = chance + sb.n * ns.Chance(sb.r, s) end
+                        local cost = c.weight / chance
+                        if prefer and prefer[c.spell] then cost = cost * STICKY end
+                        if hold and c.spell == hold.spell and s < hold.to then cost = cost * HOLD end
+                        if forced and forced ~= c.spell then cost = cost + 1e12 end -- a committed point keeps its recipe
+                        local stay, enter = best[c], (pv or 0) + sw(c, s) + (pv and SWC or 0)
+                        if stay and Bk(stay) <= Bk(enter) then nb[c], bk[c] = stay + cost, c
+                        else nb[c], bk[c] = enter + cost, pc end
+                        any = true
+                    end
+                end
+            end
+            if any then best, back[s] = nb, bk else back[s] = false end -- a gap: the costs carry over
+        end
+        local c
+        for _, o in ipairs(order) do local v = best[o]; if v and (not c or Bk(v) < Bk(best[c])) then c = o end end
+        local path = {}
+        for s = to - 1, from, -1 do
+            if back[s] and c then path[s] = c; c = back[s][c] end
+        end
+        return path
+    end
+    -- one pass over the points; force = that candidate for every point below E; path = dpPath()'s pick per point.
+    -- Returns crafts per spell below E.
+    local function walk(force, E, path)
         steps, learned, gaps, slowAt = {}, {}, {}, {}
         if onWay0 then onWay = {}; for z in pairs(onWay0) do onWay[z] = true end end
         local inRange, active, nextP = {}, {}, 1
+        local ghere = CraftPathCharDB and type(CraftPathCharDB.greyHere) == "table" and next(CraftPathCharDB.greyHere) and CraftPathCharDB.greyHere or nil
         for s = from, to - 1 do
+            if onWay and s > from and chapterAt[s] then onWay = {}; for z in pairs(onWay0) do onWay[z] = true end end -- a trip serves its chapter (T5)
+            if rankAt[s] and onWay then onWay[rankAt[s]] = onWay[rankAt[s]] or "rank" end -- "rank": the visit's own skill limits it
             local n = #active
             local k = 0
             for j = 1, n do local c = active[j]; if s < c.r[7] then k = k + 1; active[k] = c end end
@@ -497,11 +733,15 @@ function ns.LevelPlan(line, from, to, ctx)
                     active[j] = c
                 end
             end
-            local best, bestScore
-            for _, c in ipairs((force and s < E) and { force } or active) do
+            local best, bestScore, bestB
+            for _, c in ipairs((force and s < E) and { force } or (path and { path[s] }) or active) do
                 local r = c.r
-                local chance = s < r[5] and 1 or (r[7] - s) / mmax(1, r[7] - r[5]) -- ns.Chance inside the window
-                if chance >= MIN_CHANCE then
+                -- route v2 P1 (one chance model) was tried here 2026-12-06 and held back: ns.Chance in the pick cost Engineering
+                -- +13% gold (leftovers 4% -> 12%) and added re-plans in sim300 (notes/route_rules_status.md). The count uses ns.Chance.
+                local chance = s < r[5] and 1 or (r[7] - s) / mmax(1, r[7] - r[5])
+                local gh = ghere and ghere[c.spell] -- P2: grey here (the game's colour or a miss streak) is a real 0
+                if gh and s >= (gh.skill or math.huge) then chance = 0 end
+                if chance >= MIN_CHANCE and not c.banned then
                     local spell = c.spell
                     -- Known limit: learning a route recipe ahead can switch a later step (its fee no longer counts). Tried
                     -- 2026-12-03 and worse: route recipes free to learn (+12% gold), keeping the planned fee after learning
@@ -513,7 +753,12 @@ function ns.LevelPlan(line, from, to, ctx)
                         local trip = 0
                         for _, t in ipairs(c.trips or NONE) do
                             local on = false
-                            for _, z in ipairs(t.z) do if onWay[z] then on = true; break end end
+                            for _, z in ipairs(t.z) do
+                                local w = onWay[z]
+                                -- Fast only: in Balanced it moved a step across 225 (sim flip), for no trip saved
+                                if w and not (w == "rank" and ns.TRIP_HONEST and t.learnAt and t.learnAt > (rankVisit[z] or 0))
+                                    and not (type(w) == "number" and ns.TRIP_HONEST and t.learnAt and t.learnAt > w) then on = true; break end
+                            end
                             if not on then trip = trip + t.cost end
                         end
                         -- feeOver: the true-up below (a sim A/B: capping at the points left made Leatherworking +12%)
@@ -524,16 +769,17 @@ function ns.LevelPlan(line, from, to, ctx)
                     if prefer and prefer[spell] then score = score * STICKY end -- the route you're on
                     if hold and spell == hold.spell and s < hold.to then score = score * HOLD end -- the step you're on (Core.lua)
                     if commitAt and commitAt[s] == spell then score = -math.huge end -- committed route (Core.lua): kept while it gives points
-                    -- scores within a hair are a tie (float noise must not flip the pick): the route's recipe, then the lower ID
-                    local tol = bestScore and bestScore > -math.huge and mmax(0.01, 1e-6 * math.abs(bestScore)) or 0
-                    if not bestScore or score < bestScore - tol
-                        or (score <= bestScore + tol and score > -math.huge and ns.TieWins(spell, best.spell, prefer)) then best, bestScore = c, score end
+                    -- K3: scores in one bucket are a tie (float noise must not flip the pick): the route's recipe, then the lower ID
+                    local b = ns.Bucket(score)
+                    if not bestB or b < bestB
+                        or (b == bestB and b > -math.huge and ns.TieWins(spell, best.spell, prefer)) then best, bestScore, bestB = c, score, b end
                 end
             end
             if not best then -- last resort: the best nearly-grey recipe, marked slow
                 for _, c in ipairs(active) do
                     local chance = ns.Chance(c.r, s)
-                    if chance >= 0.05 then
+                    local gh = ghere and ghere[c.spell]
+                    if chance >= 0.05 and not c.banned and not (gh and s >= (gh.skill or math.huge)) then
                         local score = c.weight / chance + (learned[c.spell] and 0 or c.learn / 5)
                         if not bestScore or score < bestScore then best, bestScore = c, score end
                     end
@@ -554,7 +800,7 @@ function ns.LevelPlan(line, from, to, ctx)
                     steps[#steps + 1] = { spell = best.spell, from = s, to = s + 1, crafts = crafts, net = best.net, unit = best.cost,
                                           learn = learned[best.spell] and 0 or best.learn, subs = best.subs }
                     learned[best.spell] = true
-                    for _, t in ipairs(best.trips or NONE) do onWay[t.z[1]] = true end -- those trips happen: what else is there comes free
+                    for _, t in ipairs(best.trips or NONE) do goes(onWay, t.z[1], s) end -- those trips happen: what else is there comes free
                 end
             end
         end
@@ -576,8 +822,11 @@ function ns.LevelPlan(line, from, to, ctx)
             end
         end
         local plan, extra, trip, seen = 0, 0, false, {}
-        for spell, n in pairs(inRange) do
-            local c = byspell[spell]
+        local order = {} -- K3: never the hash order of pairs (float sums and tool order must not depend on it)
+        for spell in pairs(inRange) do order[#order + 1] = spell end
+        table.sort(order)
+        for _, spell in ipairs(order) do
+            local c, n = byspell[spell], inRange[spell]
             plan = plan + n * c.weight
             if c.learn > 0 and not later[spell] then extra = extra + c.learn; trip = trip or not teachesHere(spell, c.r, ctx) end
             for _, tid in ipairs(ns.ToolItems(spell)) do
@@ -666,11 +915,16 @@ function ns.LevelPlan(line, from, to, ctx)
     end
     local E = to
     for _, cap in ipairs(ns.RANK_CAPS) do if cap > from and cap < E then E = cap end end
-    local inRange, own, ownTo = walk(nil, E), nil, nil
+    -- P5: ns.DP_PICK picks by dpPath(); ns.LEGACY_REPAIR keeps the repair passes (fee true-up, short-step extend/merge)
+    -- for one release (A/B in sim300: DP_PICK=1, LEGACY_REPAIR=0)
+    local DP, LEG = ns.DP_PICK and ns.DP_PICK ~= 0, ns.LEGACY_REPAIR and ns.LEGACY_REPAIR ~= 0
+    if how then DP = how == "dp" end -- (both keep the repair passes: rule 7, no micro-steps - a DP 1-point step flipped in sim)
+    local function pick(e) if DP then return walk(nil, e, dpPath()) end return walk(nil, e) end
+    local inRange, own, ownTo = pick(E), nil, nil
     -- fee true-up (the author, council): a recipe's fee (and trip) counts in full against the points it really gets on the route,
     -- not spread over up to 25 it never gets. A recipe learned for 3 points, then left for the next one, is re-costed at
     -- fee/3 and walked again (at most twice): extending the known recipe or skipping a short in-between one can win.
-    for _ = 1, 2 do
+    for _ = 1, (DP or not LEG) and 0 or 2 do -- (the DP already pays a fee in full where it is learned)
         local pts, first, changed = {}, {}, false
         for _, st in ipairs(steps) do pts[st.spell] = (pts[st.spell] or 0) + (st.to - st.from); first[st.spell] = first[st.spell] or st.from end
         for spell, p in pairs(pts) do
@@ -682,18 +936,67 @@ function ns.LevelPlan(line, from, to, ctx)
             if c and c.learn > 0 and p < 5 and p < assumed and not (commitAt and commitAt[first[spell]] == spell) then c.feeOver, changed = mmax(1, p), true end
         end
         if not changed then break end
-        inRange = walk(nil, E)
+        inRange = pick(E)
+    end
+    -- trip check in a far zone (the author, Alchemy 256 at Rogvar: one recipe at Kor'geld, Orgrimmar, meant a flight back): the per-point pick
+    -- spreads a trip over up to 25 points; each recipe that costs a trip is checked on the whole route (crafts, fees, trips)
+    -- walked without it, and dropped when that comes out clearly cheaper. Never a committed recipe.
+    local tripRule
+    local function routeWeight()
+        local w, on, paid, tripped = 0, {}, {}, {}
+        for z in pairs(onWay0 or NONE) do on[z] = true end
+        local ch -- the chapter of the step: a new one starts with the base zones again (like walk)
+        for _, st in ipairs(steps) do
+            local c = byspell[st.spell]
+            local stCh = 0
+            for _, cap in ipairs(ns.RANK_CAPS) do if cap <= st.from and cap > from then stCh = cap end end
+            if ch and stCh ~= ch then on = {}; for z in pairs(onWay0 or NONE) do on[z] = true end end
+            ch = stCh
+            for s, z in pairs(rankAt) do if s <= st.from then on[z] = true end end
+            w = w + st.crafts * c.weight
+            if not paid[st.spell] then
+                paid[st.spell] = true
+                w = w + c.learn
+                for _, t in ipairs(c.trips or NONE) do
+                    local hit = false
+                    for _, z in ipairs(t.z) do hit = hit or on[z] or false end
+                    if not hit then w = w + t.cost; tripped[#tripped + 1] = st.spell end
+                    goes(on, t.z[1])
+                end
+            end
+        end
+        return gaps[1] and math.huge or w, tripped
+    end
+    if onWay0 and far then -- only away from your capitals: there the trip bundle (Quest.lua) buys ahead instead
+        local w0, tripped = routeWeight()
+        for _, spell in ipairs(tripped) do
+            local c, held = byspell[spell], false
+            for _, sp in pairs(commitAt or NONE) do held = held or sp == spell end
+            if not held and not c.banned then
+                local keep = { steps, learned, gaps, slowAt, onWay, inRange }
+                c.banned = true
+                inRange = pick(E)
+                local w1 = routeWeight()
+                if w1 < w0 - mmax(2500, 0.02 * w0) then -- clearly: a hair's gain must not reshape the route (sim stability)
+                    w0 = w1
+                    tripRule = (tripRule and tripRule .. " " or "") .. "notrip:" .. spell
+                else
+                    c.banned = nil
+                    steps, learned, gaps, slowAt, onWay, inRange = keep[1], keep[2], keep[3], keep[4], keep[5], keep[6]
+                end
+            end
+        end
     end
     local finish = ctx.have and ctx.known and not commitAt and ownFinish(inRange, E)
-    if finish then walk(finish, E)
+    if finish then walk(finish, E, DP and dpPath() or nil)
     elseif ctx.have and ctx.known and (not commitAt or ctx.ownSpell) then -- committed: only the recipe the commitment took;
         own, ownTo = ownFirst(E)                      -- a free pick then made bought materials "stock" and the route blinked (sim)
         if own then
-            walk(own, ownTo)
+            walk(own, ownTo, DP and dpPath() or nil)
             for _, st in ipairs(steps) do if st.spell == own.spell and st.from < ownTo then st.own = true end end -- the commitment doesn't freeze it
         end
     end
-    local total = { cost = 0, spend = 0, crafts = 0, learn = 0, recipes = 0, gaps = gaps, ranks = {}, finish = finish and E or nil, own = own and own.spell }
+    local total = { cost = 0, spend = 0, crafts = 0, learn = 0, recipes = 0, gaps = gaps, ranks = {}, finish = finish and E or nil, own = own and own.spell, rules = tripRule }
     -- a recipe bought for fewer than 5 points: try doing those points with a neighbour's recipe instead
     local function rangeCrafts(c, a, b)
         if a < c.lo then return nil end -- below its gate (a tool, its learn skill): it can't take those points
@@ -702,7 +1005,7 @@ function ns.LevelPlan(line, from, to, ctx)
         return n
     end
     local i = 1
-    while i <= #steps do
+    while LEG and i <= #steps do
         local st = steps[i]
         -- only a recipe you'd still have to buy: the step you're crafting shrinks below 5 points as you level, and merging
         -- it away made the route jump mid-step (simulation: 3 jumps per run, +17% gold and leftovers)
@@ -814,6 +1117,7 @@ function ns.LevelPlan(line, from, to, ctx)
     for _, st in ipairs(steps) do
         for x = st.from, st.to - 1 do if slowAt[x] then st.slow = true end end
     end
+    total.weight = routeWeight() -- the plan's own objective (crafts x weight + fees + trips), DP_PICK = 2 compares it
     local used, toolSeen = {}, {}
     local wall = gaps[1] -- first point with no usable recipe
     total.reach = wall or to
@@ -823,9 +1127,10 @@ function ns.LevelPlan(line, from, to, ctx)
         -- (the author kept topping up). Each point is a geometric try: variance (1-p)/p^2; add LUCK_Z standard deviations.
         local var = 0
         for x = st.from, st.to - 1 do local p = math.min(1, math.max(ns.StepChance(st.r or ns.RECIPES[st.spell], st.subs, x), 0.05)); var = var + (1 - p) / (p * p) end
-        st.mean = st.crafts
-        st.crafts = ns.WithMargin(st.crafts, var)
         local r = st.r or ns.RECIPES[st.spell]
+        st.mean, st.sd = st.crafts, math.sqrt(var)
+        st.z = ns.StepZ(byspell[st.spell] and byspell[st.spell].parts or select(2, ns.RecipeCost(r, ctx)), ctx) -- P4
+        st.crafts = ns.WithMargin(st.crafts, var, st.z)
         local back = ns.Refund(r[2], st.crafts * r[3], ctx, used)
         -- a tool you don't have yet: its price (vendor, auction, or what making it costs) on the first step that needs it
         local toolCost = 0
@@ -848,10 +1153,40 @@ function ns.LevelPlan(line, from, to, ctx)
     for _, cap in ipairs(ns.RANK_CAPS) do if cap > from and cap < to then total.ranks[#total.ranks + 1] = cap end end
     return steps, total
 end
+-- D6 pass (DP_PICK = 2): both pickers on the same inputs, the cheaper by the plan's own weight (sim300: the DP wins Alchemy,
+-- Enchanting, Cooking; the walk the other five). Deterministic; ties and near-ties keep the walk (DP_EDGE).
+function ns.LevelPlan(line, from, to, ctx)
+    if ns.DP_PICK ~= 2 then return planOne(line, from, to, ctx) end
+    local s1, t1 = planOne(line, from, to, ctx, "walk")
+    -- your stock first (rule 4: the weight prices owned mats as bought); a committed span re-plans with the walk (S3)
+    if t1.own or t1.finish or ctx.commitAt then return s1, t1 end
+    local s2, t2 = planOne(line, from, to, ctx, "dp")
+    if not (t2.own or t2.finish) and t2.weight < t1.weight * (1 - ns.DP_EDGE) then t2.picker = "dp"; return s2, t2 end
+    return s1, t1
+end
 
 -- Inside a commitment a skill-up or a bag change only refreshes the route (council step 2, the author: "keep crafting from what's
 -- in the bags along the committed plan"): the same steps from `from` on, the current one shortened with its crafts
 -- counted again. nil = can't (the current recipe gives no points here any more): then a real re-plan.
+-- the crafts of step c from skill f to its end (P1b: its own chance live, the in-between crafts' points as LevelPlan counted
+-- them); false when it gives no points there any more
+local function recount(c, f)
+    local r = ns.RECIPES[c.spell]
+    local mean, var = 0, 0
+    for x = f, c.to - 1 do
+        local p = ns.StepChance(r, c.subs, x, c.spell)
+        if p <= 0 then return false end
+        p = math.max(p, 0.05)
+        local pv = math.min(p, 1)
+        mean, var = mean + 1 / p, var + (1 - pv) / (pv * pv)
+    end
+    c.from, c.mean, c.sd, c.crafts = f, mean, math.sqrt(var), ns.WithMargin(mean, var, c.z) -- c.z: frozen at the plan (P4)
+    return true
+end
+local function priced(c, ctx)
+    c.spend = c.unit * c.crafts + c.learn + (c.toolCost or 0)
+    c.cost = math.max(0, c.unit * c.crafts - (ns.Refund(ns.RECIPES[c.spell][2], c.crafts * ns.RECIPES[c.spell][3], ctx))) + c.learn + (c.toolCost or 0)
+end
 function ns.TrimSteps(steps, from, ctx)
     local out = {}
     for _, st in ipairs(steps or {}) do
@@ -861,25 +1196,172 @@ function ns.TrimSteps(steps, from, ctx)
             if ctx.known and ctx.known[c.spell] then c.learn = 0 end
             local u, _, miss = ns.RecipeCost(ns.RECIPES[c.spell], ctx) -- the same steps at today's prices (the money is live)
             if not miss then c.unit = u end
-            if c.from < from then
-                local r = ns.RECIPES[c.spell]
-                local mean, var = 0, 0
-                for x = from, c.to - 1 do
-                    local p = ns.StepChance(r, c.subs, x) -- the in-between crafts' points too, as LevelPlan counted them
-                    if p <= 0 then return nil end
-                    p = math.max(p, 0.05)
-                    local pv = math.min(p, 1)
-                    mean, var = mean + 1 / p, var + (1 - pv) / (pv * pv)
-                end
-                c.from, c.mean, c.crafts = from, mean, ns.WithMargin(mean, var)
-            end
-            c.spend = c.unit * c.crafts + c.learn + (c.toolCost or 0)
-            c.cost = math.max(0, c.unit * c.crafts - (ns.Refund(ns.RECIPES[c.spell][2], c.crafts * ns.RECIPES[c.spell][3], ctx))) + c.learn + (c.toolCost or 0)
+            if c.over then c.from = math.max(c.from, from) -- O1: the leftovers' crafts are set live by ns.OverCheck
+            elseif (c.from < from or (c.from == from and ns.LiveChance(c.spell, from) < ns.Chance(ns.RECIPES[c.spell], from)))
+                and not recount(c, from) then return nil end -- P1b: the game's colour lowers the live count even before a craft
+            priced(c, ctx)
             out[#out + 1] = c
         end
     end
+    -- O1: an open over-step moves the next step's border up (live); a next step it covers whole waits behind it
+    while out[1] and out[1].over and out[2] and out[2].from < out[1].to do
+        if out[2].to <= out[1].to then table.remove(out, 2)
+        elseif recount(out[2], out[1].to) then priced(out[2], ctx); break
+        else return nil end
+    end
     return out[1] and out or nil
 end
+
+-- route v2 6.1 ResaleNet: what n units bring back when sold: under SELL_MIN (or no auction price) the vendor; else the
+-- auction after the cut, the 24 h deposit (15% of the vendor price per 12 h) and a minute of your time; never under the vendor
+ns.SELL_MIN, ns.SELL_TIME = 5000, 60
+function ns.ResaleNet(id, n, ctx)
+    n = n or 1
+    local vendor = (ctx.vendorSell and ctx.vendorSell(id) or 0) * n
+    local ah = ctx.auctionPrice and ctx.auctionPrice(id)
+    if not ah or n * ah < ns.SELL_MIN then return vendor end
+    return math.max(vendor, n * ah * (1 - ns.CUT) - 0.3 * vendor - ns.TravelCopper(ns.SELL_TIME))
+end
+-- O1 (the author D4): extra crafts from the leftovers when a step ends early: up to OVER_MAX = max(3, 25% of the step's crafts)
+-- while the live chance >= P_KEEP; more only while the leftovers (at resale) cost less per point than the next recipe at
+-- the commitment's frozen prices (x OVER_EDGE). Frozen inputs only for the decision (S7: the same answer whatever a scan did).
+-- Returns crafts n and the expected points, or nil.
+ns.OVER_EDGE, ns.OVER_SHARE = 1.10, 0.25
+function ns.OverMax(crafts) return math.max(3, math.ceil(ns.OVER_SHARE * (crafts or 0) - 1e-9)) end
+function ns.OverDecide(st, nxt, k, skill, prices, ctx)
+    local r = st and ns.RECIPES[st.spell]
+    if not r or not k or k < 1 or ns.LiveChance(st.spell, skill, r) < ns.P_KEEP then return nil end
+    local n, p = math.min(k, ns.OverMax(st.crafts)), ns.Chance(r, skill)
+    local nr = nxt and ns.RECIPES[nxt.spell]
+    local np = nr and ns.Chance(nr, skill) or 0
+    if k > n and p > 0 and np > 0 then
+        local own, buy = 0, 0
+        prices = prices or {}
+        local fz = { vendorSell = ctx.vendorSell, auctionPrice = function(id) return prices[id] or (ctx.auctionPrice and ctx.auctionPrice(id)) end }
+        for i = 1, #r[10], 2 do own = own + ns.ResaleNet(r[10][i], k * r[10][i + 1], fz) / k end
+        for i = 1, #nr[10], 2 do -- next-step mats already in the bags cost their resale, not a new buy (else a bought step is swallowed)
+            local id, held = nr[10][i], ns.InBags(nr[10][i])
+            local unit = held >= nr[10][i + 1] and ns.ResaleNet(id, held, fz) / held or prices[id] or ctx.buy(id) or math.huge
+            buy = buy + unit * nr[10][i + 1]
+        end
+        if (own + ns.EFFORT) / p <= (buy + ns.EFFORT) / np * ns.OVER_EDGE then n = k end
+    end
+    local pts, acc, x = 0, 0, skill
+    while true do
+        local q = ns.Chance(r, x)
+        if q < ns.P_KEEP or acc + 1 / q > n + 1e-9 then break end
+        acc, pts, x = acc + 1 / q, pts + 1, x + 1
+    end
+    return n, math.max(1, pts)
+end
+-- the crafts the bags allow of step st after the later committed steps (and older commitments of other lines) take theirs
+function ns.LeftoverCrafts(line, list, idx, skill)
+    local r = ns.RECIPES[list[idx].spell]
+    if not r or not r[10] or not r[10][1] then return 0 end
+    local later, resv = {}, ns.ReservedMap and ns.ReservedMap(line) or {}
+    for j = idx + 1, #list do
+        local s, sr = list[j], ns.RECIPES[list[j].spell]
+        if sr and s.to > skill and not s.over then
+            local share = s.from < skill and (s.to - skill) / math.max(1, s.to - s.from) or 1
+            for i = 1, #sr[10], 2 do later[sr[10][i]] = (later[sr[10][i]] or 0) + math.ceil((s.crafts or 0) * share - 1e-9) * sr[10][i + 1] end
+        end
+    end
+    local k = math.huge
+    for i = 1, #r[10], 2 do
+        local id = r[10][i]
+        k = math.min(k, math.floor(math.max(0, ns.InBags(id) - (later[id] or 0) - (resv[id] or 0)) / r[10][i + 1]))
+    end
+    return k
+end
+-- O1 inside a commitment (Core.lua Recalc): once per finished step (its rung is latched in c.steps), an over-step
+-- {spell, from = skill, to = skill + pts, own, over} goes in after it through CommitPatch; an open over-step ends when its
+-- leftovers are gone. Returns the commitment's steps (loaded fresh) when it wrote, else the list with live over crafts.
+function ns.OverCheck(line, c, list, skill, ctx)
+    local open, idx
+    for i, s in ipairs(list) do
+        if s.over and s.to > skill then open = i
+        elseif s.to <= skill and not s.rung and not s.over then idx = i end
+    end
+    if open then
+        local k = ns.LeftoverCrafts(line, list, open, skill)
+        if k >= 1 then list[open].crafts = math.min(list[open].crafts or k, k); return list end
+        ns.CommitPatch(line, function(cc) table.remove(cc.steps, open) end)
+        ns.Log({ k = "route", why = "over end", line = line, skill = skill, rule = "over: leftovers used" })
+        return ns.StepsLoad(c.steps)
+    end
+    if not idx then return list end
+    local st = list[idx]
+    local n, pts
+    if not (list[idx + 1] and list[idx + 1].spell == st.spell) then -- the same recipe goes on anyway (a new chapter's step)
+        n, pts = ns.OverDecide(st, list[idx + 1], ns.LeftoverCrafts(line, list, idx, skill), skill, c.prices, ctx)
+    end
+    local to = n and math.min(skill + pts, (c["until"] or skill) + ns.OverMax(st.crafts)) -- S8: the scope runs at most OVER_MAX past `until`
+    if to and to <= skill then n = nil end
+    ns.CommitPatch(line, function(cc)
+        for i = 1, idx do if cc.steps[i].to <= skill and not cc.steps[i].rung then cc.steps[i].rung = "done" end end
+        if n then
+            cc.steps[idx].rung = "over"
+            table.insert(cc.steps, idx + 1, { spell = st.spell, from = skill, to = to, crafts = n, own = true, over = true, rung = "over",
+                                              unit = st.unit, learn = 0, subs = cc.steps[idx].subs })
+        end
+    end)
+    if n then ns.Log({ k = "route", why = "over", line = line, skill = skill, rule = "over: keep crafting", spell = st.spell, n = n, to = to }) end
+    return ns.StepsLoad(c.steps)
+end
+-- O3 border slide (Core.lua Recalc): the current committed step can't go on here (grey here, or its reagent sold out with
+-- less than one craft in the bags) and the next committed recipe is known or taught where you stand, gives points here
+-- (frozen chance >= MIN_CHANCE) and the slide is short (<= SLIDE_MAX): the step goes and the next starts at your skill.
+-- Its extra materials land on its own buy row (TrimSteps recounts it). Returns the new list, or nil (no slide).
+ns.SLIDE_MAX = 8
+function ns.SlideCheck(line, c, list, skill, ctx)
+    local ci
+    for i, s in ipairs(list) do if s.to > skill and s.from <= skill then ci = i; break end end
+    local cur, nxt = ci and list[ci], ci and list[ci + 1]
+    if not (cur and nxt) or cur.over or nxt.spell == cur.spell then return nil end
+    local r, nr = ns.RECIPES[cur.spell], ns.RECIPES[nxt.spell]
+    local stuck = ns.LiveChance(cur.spell, skill, r) <= 0
+    if not stuck and ns.SoldOut then
+        for i = 1, #r[10], 2 do if ns.InBags(r[10][i]) < r[10][i + 1] and ns.SoldOut(r[10][i], ctx) then stuck = true end end
+    end
+    if not stuck or not nr or cur.to - skill > ns.SLIDE_MAX or ns.Chance(nr, skill) < ns.MIN_CHANCE or nr[4] > skill then return nil end
+    if not ((ctx.known and ctx.known[nxt.spell]) or (ns.TeachesHere and ns.TeachesHere(nxt.spell, nr, ctx))) then return nil end
+    ns.CommitPatch(line, function(cc)
+        table.remove(cc.steps, ci)
+        cc.steps[ci].from = skill
+    end)
+    ns.Log({ k = "route", why = "slide", line = line, skill = skill, rule = "slide", old = cur.spell, new = nxt.spell })
+    return ns.StepsLoad(c.steps)
+end
+
+-- route v2 S1/S7: a step list as plain saved data (commitment c.steps, the frozen proposal) and back. Recipe tables are
+-- not saved (subs keep their spell id); a loaded list is a fresh copy, so planning never writes into the saved record.
+local function plainCopy(t)
+    local o = {}
+    for k, v in pairs(t) do
+        if k ~= "r" then
+            if type(v) == "table" then o[k] = plainCopy(v) elseif type(v) ~= "function" then o[k] = v end
+        end
+    end
+    return o
+end
+function ns.StepsSave(steps)
+    local out = {}
+    for i, st in ipairs(steps or NONE) do out[i] = plainCopy(st) end
+    return out
+end
+function ns.StepsLoad(saved)
+    if type(saved) ~= "table" then return nil end
+    local out = {}
+    for i, st in ipairs(saved) do
+        if type(st) ~= "table" or not ns.RECIPES[st.spell or 0] or type(st.from) ~= "number" or type(st.to) ~= "number" then return nil end
+        local c = plainCopy(st)
+        for _, sb in ipairs(c.subs or NONE) do sb.r = ns.RECIPES[sb.spell or 0] end
+        if c.subs then for j = #c.subs, 1, -1 do if not c.subs[j].r then table.remove(c.subs, j) end end end
+        out[i] = c
+    end
+    return out
+end
+ns.TotalSave = function(total) return type(total) == "table" and plainCopy(total) or nil end
 
 -- the usual ranges from scratch (as a new character would: only starting recipes known), plus your own from-now
 -- ctxFresh: the same prices with known = nil
@@ -905,14 +1387,18 @@ local shopping
 -- and gets a share of one pooled margin (by its variance); a single step is unchanged.
 local function pooled(steps)
     if #steps < 2 or ns.LUCK_Z <= 0 then return steps end
-    local sumVar, vars = 0, {}
+    -- P4: each step's own sd and z (old saved steps: derived from their margin); one pooled margin at the variance-weighted
+    -- z, never more than the steps' own margins added up, at least the author's one spare craft
+    local sumVar, zVar, own, vars = 0, 0, 0, {}
     for i, st in ipairs(steps) do
-        local m = st.mean and (st.crafts - st.mean) / ns.LUCK_Z or 0
-        vars[i] = m > 0 and m * m or 0
-        sumVar = sumVar + vars[i]
+        local sd = st.mean and (st.sd or (st.crafts - st.mean) / ns.LUCK_Z) or 0
+        vars[i] = sd > 0 and sd * sd or 0
+        sumVar, zVar = sumVar + vars[i], zVar + vars[i] * (st.z or ns.LUCK_Z)
+        own = own + (st.mean and math.max(0, st.crafts - st.mean) or 0)
     end
     if sumVar <= 0 then return steps end
-    local margin, out = ns.LUCK_Z * math.sqrt(sumVar), {}
+    local margin, out = math.min(zVar / math.sqrt(sumVar), own), {}
+    if own >= ns.MARGIN_FLOOR then margin = math.max(margin, ns.MARGIN_FLOOR) end
     for i, st in ipairs(steps) do
         if st.mean then
             local c = {}
@@ -925,6 +1411,7 @@ local function pooled(steps)
 end
 ns.SPARE_MAX_PRICE = 5000 -- 50s: cheaper than that, carry 3+ spare (cheaper than a flight back)
 function ns.Shopping(steps, ctx)
+    steps = steps or {} -- a stage past a gap has no steps (sim 12-05: the quest crashed at LW 250)
     local list = shopping(pooled(steps), ctx, false)
     local avg = {}
     for _, it in ipairs(shopping(steps, ctx, true)) do avg[it.id] = it.count end
@@ -937,6 +1424,21 @@ function ns.Shopping(steps, ctx)
         end
     end
     return list
+end
+-- route v2 P3, pass 2's input: the route's whole need per auction item ({ [id] = n }), only when some item has its own
+-- price levels (scanned[id][4]) whose fill price for that need is 1%+ off the stored price; nil = pass 2 changes nothing
+function ns.QtyNeed(steps, ctx)
+    local q, differs = {}, false
+    local sc = CraftPathDB and CraftPathDB.scanned or NONE
+    for _, it in ipairs(steps and steps[1] and ns.Shopping(steps, ctx) or NONE) do
+        local s = sc[it.id]
+        if it.source ~= "craft" and type(s) == "table" and type(s[4]) == "table" and s[4][1] and s[1] then
+            q[it.id] = it.count
+            local p = ns.QtyPrice(s[4], it.count)
+            if p and math.abs(p - s[1]) > 0.01 * s[1] then differs = true end
+        end
+    end
+    return differs and q or nil
 end
 -- what's left to buy of a shopping item when you own `owned`
 function ns.LeftToBuy(it, owned)
@@ -999,6 +1501,11 @@ shopping = function(steps, ctx, average)
             if crafts > done then
                 any = true
                 expanded[id] = crafts
+                local sr = ns.RECIPES[m.spell]
+                if done == 0 and sr[8] == "i" and ctx.known and not ctx.known[m.spell] and not need[sr[9]] then -- its unknown pattern, as a step's
+                    local price, source = ctx.buy(sr[9])
+                    add({ id = sr[9], price = price or 0, source = source, recipe = true }, 1)
+                end
                 local _, subParts = ns.RecipeCost(ns.RECIPES[m.spell], ctx, 1)
                 for _, sp in ipairs(subParts) do add(sp, sp.count * (crafts - done), m.spell) end
             end
@@ -1026,17 +1533,20 @@ shopping = function(steps, ctx, average)
 end
 
 -- Recipes you don't get from a trainer: reputation, limited vendors, drops, quests, world objects.
--- sources = Data_Sources (s = letters T V D Q O C, r = skill, i = recipe item, p = {faction, standing},
+-- sources = ns.Sources in Data_Recipes.lua (s = letters V D Q O, r = skill, i = recipe item, p = {faction, standing},
 -- v = {{npc, zone, side}}, q = {{quest, zone, side, level}}). side "A"/"H"; mine = the player's side.
 -- Each row: { spell, kind ("rep"/"vendor"/"drop"/"quest"/"world"), skill, item, rep, vendors, quests, otherSide,
 -- known, profit (per craft at today's prices, nil when unknown) }
-local KIND_ORDER = { rep = 1, vendor = 2, quest = 3, drop = 4, world = 5 }
+local KIND_ORDER = { rep = 1, vendor = 2, quest = 3, drop = 4, world = 5, unknown = 6 }
 function ns.RareRecipes(line, mine, ctx)
     local out = {}
     local src = ns.Sources or {}
     for _, spell in ipairs(lineSpells(line)) do
         local r, s = ns.RECIPES[spell], src[spell]
-        if s and s.s and not s.s:find("^T") and s.s:find("[VDQO]") then
+        if not (s and s.s) and (r[8] == "?" or r[8] == "i") then -- source not known yet (the author, 0.1): listed as "being clarified", not hidden
+            out[#out + 1] = { spell = spell, kind = "unknown", skill = (s and s.r) or r[4], item = r[8] == "i" and r[9] or nil, rep = s and s.p, vendors = {}, quests = {},
+                              unclear = true, otherSide = false, known = ctx and ctx.known and ctx.known[spell] or false }
+        elseif s and s.s and not s.s:find("^T") and s.s:find("[VDQO]") then
             local kind = s.p and "rep" or s.s:find("V") and "vendor" or s.s:find("Q") and "quest" or s.s:find("D") and "drop" or "world"
             local vendors, quests, other = {}, {}, true
             for _, v in ipairs(s.v or {}) do
@@ -1088,8 +1598,8 @@ end
 -- The money story of a plan: cash = gold you need up front (materials + recipes), back = what selling the crafts
 -- returns, net = cash - back, worst = net if nothing sells at the auction (vendor only), ahShare = part of the
 -- spend that only comes back through the auction (warn above one half).
--- a given route (a reference route: { { spell, from, to } }) at today's prices, the same way ours is costed: crafts from the
--- recipe's colours, learning fees, refunds. Steps the data can't cost are counted in `unknown` (for the guide comparison)
+-- a given route (the plain plan: { { spell, from, to } }) at today's prices, the same way ours is costed: crafts from the
+-- recipe's colours, learning fees, refunds. Steps the data can't cost are counted in `unknown` (for the plain-plan comparison)
 function ns.RouteCost(line, route, ctx)
     local steps, unknown, learned = {}, 0, {}
     for _, g in ipairs(route) do
@@ -1107,7 +1617,7 @@ function ns.RouteCost(line, route, ctx)
         if crafts then crafts = crafts + math.min(ns.LUCK_Z * math.sqrt(var), math.max(ns.MARGIN_MIN, ns.MARGIN_SHARE * crafts)) end -- the same margin for bad luck as our own route
         local learn = r and (learned[g.spell] and 0 or ns.LearnCost(g.spell, r, ctx))
         local pp = r and not learn and r[8] == "i" and ns.PATTERN_PRICE and ns.PATTERN_PRICE[r[9]]
-        if pp then learn = pp[1] end -- the guide's special-vendor pattern (we can't place the vendor, the guide's reader finds them)
+        if pp then learn = pp[1] end -- a special-vendor pattern's price (Data_PatternPrices.lua, empty in the clean build)
         if not r or missing or not crafts or not learn then unknown = unknown + (g.to - g.from)
         else
             learned[g.spell] = true

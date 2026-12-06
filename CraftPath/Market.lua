@@ -151,28 +151,30 @@ ev:SetScript("OnEvent", function(...) ns.Try("market event", ns.MarketOnEvent, .
 ns.MarketOnEvent = (function(_, e, prefix, text, dist, sender)
     if e == "PLAYER_LOGIN" then
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
-        if enabled() then C_Timer.After(5, function() pcall(joinChannel) end) end
-    elseif prefix == PREFIX then
-        if issecretvalue and (issecretvalue(text) or issecretvalue(sender)) then return end -- hidden values (Forever instances)
+        if enabled() then ns.MarketFilterOn(); C_Timer.After(5, function() pcall(joinChannel) end) end
+    elseif not ns.Secret(prefix, text, dist, sender) and prefix == PREFIX then -- hidden values (Forever instances): skipped
         pcall(onMessage, text, sender, dist)
     end
 end)
--- keep the channel's join/leave notices out of the chat
-if ChatFrame_AddMessageEventFilter then
-    local function hide(_, _, ...) -- any field naming our channel (the notice events put it in different places)
-        for i = 1, select("#", ...) do
-            local v = select(i, ...)
-            if issecretvalue and issecretvalue(v) then return false end -- hidden values: leave the chat alone
-            if type(v) == "string" and v:find(CHANNEL, 1, true) then return true end
-        end
-        return false
+-- keep the channel's join/leave notices out of the chat; the filter goes into Blizzard's chat only once the Workshop is on
+local function hide(_, _, ...) -- any field naming our channel (the notice events put it in different places)
+    for i = 1, select("#", ...) do
+        local v = select(i, ...)
+        if ns.Secret(v) then return false end -- hidden values: leave the chat alone
+        if type(v) == "string" and v:find(CHANNEL, 1, true) then return true end
     end
+    return false
+end
+ns.MarketNoticeFilter = hide -- the offline test
+local function filterOn() -- the game ignores a filter added twice
+    if not ChatFrame_AddMessageEventFilter then return end
     pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_CHANNEL_NOTICE", hide)
     pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_CHANNEL_NOTICE_USER", hide)
 end
+ns.MarketFilterOn = filterOn
 function ns.MarketSetEnabled(on)
     settings().on = on or nil
-    if on then pcall(joinChannel)
+    if on then filterOn(); pcall(joinChannel)
     elseif channelId() and LeaveChannelByName then pcall(LeaveChannelByName, CHANNEL) end
 end
 

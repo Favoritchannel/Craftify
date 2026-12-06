@@ -5,17 +5,48 @@
 local ADDON, ns = ...
 local M = "Interface\\AddOns\\" .. ADDON .. "\\media\\"
 
-ns.FONT = { head = M .. "fonts\\Philosopher-Bold.ttf", body = M .. "fonts\\PTSans-Regular.ttf", bold = M .. "fonts\\PTSans-Bold.ttf" }
+-- T6: a font per language, CraftPathDB.font = { en =, ru =, ua = } (nil = "craftify", today's look). The others ship
+-- with every client (LibSharedMedia's coverage table; Forever's Fonts\ cache holds FRIZQT__ and FRIZQT___CYR): RU/UA
+-- get the _CYR files, EN the Latin-1 ones (FRIZQT___CYR has no "·" or accents). Same sizes for every font.
+ns.FONTS = {
+    craftify = { label = "Craftify (PT Sans)", head = M .. "fonts\\Philosopher-Bold.ttf", body = M .. "fonts\\PTSans-Regular.ttf", bold = M .. "fonts\\PTSans-Bold.ttf" },
+    friz = { label = "Friz Quadrata", en = "Fonts\\FRIZQT__.TTF", cyr = "Fonts\\FRIZQT___CYR.TTF" },
+    arialn = { label = "Arial Narrow", en = "Fonts\\ARIALN.TTF", cyr = "Fonts\\ARIALN.TTF" },
+    morpheus = { label = "Morpheus", en = "Fonts\\MORPHEUS.TTF", cyr = "Fonts\\MORPHEUS_CYR.TTF" },
+    skurri = { label = "Skurri", en = "Fonts\\SKURRI.TTF", cyr = "Fonts\\SKURRI_CYR.TTF" },
+}
+ns.FONT_ORDER = { "craftify", "friz", "arialn", "morpheus", "skurri" }
+function ns.FontKey(lang)
+    local k = CraftPathDB and CraftPathDB.font and CraftPathDB.font[lang or ns.Lang()]
+    return ns.FONTS[k or ""] and k or "craftify"
+end
+ns.FONT = {}
+local function pickFont()
+    local lang = ns.Lang and ns.Lang() or "en"
+    local d = ns.FONTS[ns.FontKey(lang)]
+    local file = d[lang == "en" and "en" or "cyr"]
+    ns.FONT.head, ns.FONT.body, ns.FONT.bold = file or d.head, file or d.body, file or d.bold
+end
+pickFont()
 -- the game's font objects -> our face and size (the object keeps its colour)
 local FONT_MAP = {
     GameFontNormalLarge = { "head", 19 }, GameFontHighlightLarge = { "bold", 24 }, GameFontNormal = { "bold", 13 },
     GameFontHighlight = { "body", 13 }, GameFontNormalSmall = { "bold", 11.5 }, GameFontHighlightSmall = { "body", 11.5 },
     GameFontDisableSmall = { "body", 11 },
 }
+local skinned = setmetatable({}, { __mode = "k" }) -- our own font strings: [f] = { face, size }, re-set by ApplyFont
+function ns.SetOwnFont(f, face, size)
+    skinned[f] = { face, size }
+    pcall(f.SetFont, f, ns.FONT[face], size, "")
+end
 function ns.SkinFont(f, objName)
     local m = FONT_MAP[objName or ""] or { "body", 13 }
-    pcall(f.SetFont, f, ns.FONT[m[1]], m[2], "")
+    ns.SetOwnFont(f, m[1], m[2])
     pcall(f.SetShadowOffset, f, 1, -1); pcall(f.SetShadowColor, f, 0, 0, 0, 0.85) -- readable over any background
+end
+function ns.ApplyFont() -- the language's font on every font string we skinned (never a Blizzard font object)
+    pickFont()
+    for f, m in pairs(skinned) do pcall(f.SetFont, f, ns.FONT[m[1]], m[2], "") end
 end
 
 ns.THEME_ORDER = { "obsidian", "leather", "arcane" }
@@ -112,7 +143,7 @@ function ns.MakeButton(parent, name)
     local b = CreateFrame("Button", name, parent)
     ns.RoundBox(b, "BACKGROUND")
     local t = b:CreateFontString(nil, "OVERLAY")
-    pcall(t.SetFont, t, ns.FONT.bold, 11.5, "")
+    ns.SetOwnFont(t, "bold", 11.5)
     t:SetPoint("LEFT", 6, 0); t:SetPoint("RIGHT", -6, 0); t:SetJustifyH("CENTER"); t:SetWordWrap(false)
     b:SetFontString(t); b.text = t
     local hl = b:CreateTexture(nil, "HIGHLIGHT"); hl:SetTexture(M .. "rr"); slice(hl); hl:SetAllPoints(); hl:SetVertexColor(1, 1, 1, 0.12)
@@ -195,8 +226,75 @@ end
 
 ns.themeHooks = {} -- extra repaint steps UI.lua adds (bar, scroll bar, ring)
 function ns.ApplyTheme()
+    ns.ApplyFont()
     for _, f in ipairs(panels) do pcall(ns.PaintPanel, f) end
     for _, f in ipairs(cards) do pcall(ns.PaintCard, f) end
     for _, b in ipairs(buttons) do pcall(ns.PaintButton, b) end
     for _, fn in ipairs(ns.themeHooks) do pcall(fn, ns.Theme()) end
 end
+
+-- The corner grip (the author 12-06, like other addons' windows): drag = zoom the whole window 70-150 %, right-click = 100 %.
+-- Zoom, not stretch: the columns are fixed widths and a stretched window would break them. CraftPathDB.scale[key] is the
+-- player's factor on top of the window's own base scale (f.baseScale: the docked panel shrinks to fit the screen).
+local grips = {}
+function ns.UserScale(key)
+    local s = CraftPathDB and CraftPathDB.scale and CraftPathDB.scale[key]
+    return type(s) == "number" and s or 1
+end
+local function nums(...) for i = 1, select("#", ...) do if type((select(i, ...))) ~= "number" then return false end end return true end
+function ns.AddScaleGrip(f, key, idle)
+    local g = CreateFrame("Button", nil, f)
+    g:SetSize(16, 16); g:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -3, 3); g:SetFrameLevel((tonumber(f:GetFrameLevel()) or 1) + 20)
+    g:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    g:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    g:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    g:RegisterForClicks("RightButtonUp")
+    local function base() local b = rawget(f, "baseScale"); return type(b) == "number" and b or 1 end
+    local function corner() -- the top-left corner in screen units
+        local l, t, e = f:GetLeft(), f:GetTop(), f:GetEffectiveScale()
+        if nums(l, t, e) then return l * e, t * e end
+    end
+    local function apply(u, L, T) -- the top-left corner stays where it is on screen
+        u = math.max(0.7, math.min(1.5, u))
+        CraftPathDB.scale = CraftPathDB.scale or {}
+        CraftPathDB.scale[key] = math.abs(u - 1) > 0.01 and u or nil
+        f:SetScale(base() * ns.UserScale(key))
+        local e = f:GetEffectiveScale()
+        if nums(L, T, e) and e > 0 then f:ClearAllPoints(); f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", L / e, T / e) end
+    end
+    local function done() -- the window saves its place its own way; the quest buttons beside the tracker follow
+        local fn = f:GetScript("OnDragStop"); if fn then fn(f) end
+        if ns.QuestButtonsDirty then ns.QuestButtonsDirty() end
+    end
+    local function fade() g:SetAlpha((g.drag or f:IsMouseOver()) and 1 or idle) end
+    g:SetScript("OnMouseDown", function(_, button)
+        if button ~= "LeftButton" or InCombatLockdown() then return end -- the quest buttons sit beside the tracker: no move in combat
+        local L, T = corner()
+        local p = f:GetParent()
+        local w, h, pe = f:GetWidth(), f:GetHeight(), p and p:GetEffectiveScale()
+        if not (L and nums(w, h, pe) and w > 0 and h > 0 and pe > 0) then return end
+        g.drag = true
+        g:SetScript("OnUpdate", function()
+            local cx, cy = GetCursorPosition()
+            if not nums(cx, cy) then return end
+            local eff = ((cx - L) / w + (T - cy) / h) / 2 -- the bottom-right corner follows the cursor
+            apply(eff / (pe * base()), L, T)
+        end)
+    end)
+    g:SetScript("OnMouseUp", function()
+        if not g.drag then return end
+        g.drag = nil; g:SetScript("OnUpdate", nil); done(); fade()
+    end)
+    local function reset() if InCombatLockdown() then return end; local L, T = corner(); apply(1, L, T); done() end
+    g:SetScript("OnClick", reset)
+    g:SetScript("OnEnter", function(s)
+        fade(); GameTooltip:SetOwner(s, "ANCHOR_RIGHT"); GameTooltip:AddLine("Craftify")
+        GameTooltip:AddLine(ns.Tr("Drag: zoom the window. Right-click: back to 100%."), 1, 1, 1); GameTooltip:Show()
+    end)
+    g:SetScript("OnLeave", function() fade(); GameTooltip:Hide() end)
+    f:HookScript("OnEnter", fade); f:HookScript("OnLeave", fade)
+    f:SetScale(base() * ns.UserScale(key)); fade()
+    grips[key] = reset
+    return g
+end
+function ns.ResetScales() for _, fn in pairs(grips) do fn() end end

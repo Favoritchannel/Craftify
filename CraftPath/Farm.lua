@@ -142,13 +142,14 @@ end
 -- a small bag over the name plate of monsters that drop what your quest needs
 local plates = {}
 local function plateIcon(unit)
-    local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
-    if not plate then return end
+    local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and safe(C_NamePlate.GetNamePlateForUnit, unit)
+    if not plate or (plate.IsForbidden and plate:IsForbidden()) then return end
     local id = ns.NpcID(unit)
     local f = plates[plate]
     if id and ns.farmNeed[id] then
         if not f then
-            f = CreateFrame("Frame", nil, plate); f:SetSize(18, 18); f:SetPoint("BOTTOM", plate, "TOP", 0, 2)
+            -- our own frame on UIParent, only anchored to the plate: never a child of Blizzard's name plates (taint, as Nav.lua)
+            f = CreateFrame("Frame", nil, UIParent); f:SetSize(18, 18); f:SetPoint("BOTTOM", plate, "TOP", 0, 2)
             f.t = f:CreateTexture(nil, "OVERLAY"); f.t:SetAllPoints(); f.t:SetTexture("Interface\\Icons\\INV_Misc_Bag_10")
             plates[plate] = f
         end
@@ -161,7 +162,7 @@ ev:SetScript("OnEvent", function(...) ns.Try("farm event", ns.FarmOnEvent, ...) 
 ns.FarmOnEvent = (function(_, e, unit)
     if e == "NAME_PLATE_UNIT_ADDED" then pcall(plateIcon, unit)
     else
-        local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
+        local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and safe(C_NamePlate.GetNamePlateForUnit, unit)
         if plate and plates[plate] then plates[plate]:Hide() end
     end
 end)

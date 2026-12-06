@@ -96,6 +96,7 @@ Craftify подсказывает, а не играет за тебя.
 ## Лицензия
 
 - Код: [MIT](LICENSE).
+- Релизный пакет (код плюс файлы данных, собранные из VMaNGOS): GPL-2.0 из-за этих данных. Код внутри остаётся под MIT.
 - Данные: VMaNGOS (GPL-2.0) и LibCrafts-1.0 (MIT), см. [NOTICE](NOTICE).
 - Шрифты: PT Sans и Philosopher, SIL Open Font License.
 

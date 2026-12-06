@@ -1,8 +1,8 @@
--- Corrections to the generated data, from the game itself and players' reports (the author: "fix
--- what we get wrong"). Kept apart so a data rebuild doesn't wipe them. Each one says where it comes from.
+-- Corrections to the generated data, from the game itself (the author's screenshots, our collector) and the classic world
+-- database (VMaNGOS, GPL-2.0). Kept apart so a data rebuild doesn't wipe them. Each one says where it comes from.
 local _, ns = ...
 
--- Kithas, Orgrimmar's Enchanting Supplies (world DB: 53.9, 38.0): the generated vendor data lacks him, but he sells the
+-- Kithas, Orgrimmar's Enchanting Supplies (world DB: 53.9, 38.0): the classic vendor list lacks his goods, but he sells the
 -- same goods as the other enchanting suppliers (the author's screenshot: Copper Rod, Mote of Magic, Simple Wood, Strange Dust).
 if ns.NPC_PLACES and ns.VENDOR_MATS and not ns.NPC_PLACES[3346] then
     ns.NPC_PLACES[3346] = { "Kithas", "Orgrimmar", 53.9, 38.0, "H" }
@@ -11,8 +11,8 @@ if ns.NPC_PLACES and ns.VENDOR_MATS and not ns.NPC_PLACES[3346] then
     end
 end
 
--- Cooking and First Aid: Expert (225) is a book, Artisan (300) a quest, not a trainer (seen in game;
--- vendors and NPCs with their places from the world DB). { kind, what, item, cost, level, by side A/H/N = { name, zone, x, y } }
+-- Cooking and First Aid: Expert (225) is a book, Artisan (300) a quest, not a trainer (classic rule, VMaNGOS vendors;
+-- NPCs with their places from the world DB). { kind, what, item, cost, level, by side A/H/N = { name, zone, x, y } }
 ns.RANK_SPECIAL = {
     [185] = {
         [225] = { kind = "book", what = "Expert Cookbook", item = 16072, cost = 10000,
@@ -36,7 +36,7 @@ function ns.RankSpecial(line, cap, side)
     return s, p and { name = p[1], zone = p[2], x = p[3], y = p[4] } or nil
 end
 
--- First Aid 240-300 bandages: taught by the Triage doctor after the quest (guide), not "unknown".
+-- First Aid 240-300 bandages: taught by the Triage doctor after the quest, not "unknown".
 -- shortcut: the training costs are classic's from memory (not in the world DB); refine from the trainer window when seen.
 local DOCTORS = { { "Doctor Gregory Victor", 300, "Arathi Highlands", 73.4, 36.9, "H", 12920 }, { "Doctor Gustaf VanHowzen", 300, "Dustwallow Marsh", 67.8, 49.0, "A", 12939 } }
 if ns.TRAINERS and ns.TRAINERS[129] then for _, d in ipairs(DOCTORS) do d.doctor = true; table.insert(ns.TRAINERS[129], d) end end
@@ -59,8 +59,8 @@ for _, spell in ipairs({ 11479, 11480, 17187, 17559, 17560, 17561, 17562, 17563,
     if ns.RECIPES and ns.RECIPES[spell] then ns.RECIPES[spell].cooldown = true end
 end
 
--- patterns from special vendors (limited supply): priced from the item data (Data_PatternPrices.lua, e.g.
--- Runecloth Cuffs, Wicked Leather Gauntlets, Thorium Tube); the vendors the world DB places go into the vendor data
+-- patterns from special vendors (limited supply): priced from Data_PatternPrices.lua
+-- (empty in this build: limited-supply goods are in VENDOR_MATS); the vendors the world DB places go into the vendor data
 if ns.PATTERN_NPCS and ns.NPC_PLACES then
     for npc, p in pairs(ns.PATTERN_NPCS) do if not ns.NPC_PLACES[npc] then ns.NPC_PLACES[npc] = p end end
 end
@@ -72,7 +72,7 @@ if ns.PATTERN_PRICE and ns.VENDOR_MATS then
     end
 end
 
--- what a rank costs, by profession: Cooking and First Aid 1s / 5s at the trainer, then a 1g book and a quest (seen in game)
+-- what a rank costs, by profession: Cooking and First Aid 1s / 5s at the trainer, then a 1g book and a quest (classic world DB)
 ns.RANK_COST_BY = { [185] = { [75] = 100, [150] = 500, [225] = 10000, [300] = 0 }, [129] = { [75] = 100, [150] = 500, [225] = 10000, [300] = 0 } }
 function ns.RankCost(line, cap)
     local by = ns.RANK_COST_BY[line]
@@ -118,7 +118,7 @@ ns.RECIPE_TOOLS = ns.RECIPE_TOOLS or {} -- generated locally from the database (
 -- leatherworking only, no ranks; Finbus Geargrind teaches Journeyman Engineering
 for _, list in pairs(ns.TRAINERS or {}) do
     for _, t in ipairs(list) do
-        if t[7] == 1215 then t[3], t[4], t[5] = "Elwynn Forest", 39.8, 48.6
+        if t[7] == 1215 then t[3], t[4], t[5], t.w = "Elwynn Forest", 39.8, 48.6, nil -- map percent, not world yards (Collect.lua WorldPlaces)
         elseif t[7] == 7870 then t[2] = 0
         elseif t[7] == 1676 and t[2] < 150 then t[2] = 150 end
     end

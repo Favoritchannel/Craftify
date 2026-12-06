@@ -143,6 +143,7 @@ function ns.ToAuctionator()
             if ok and type(s) == "string" then terms[#terms + 1] = s end
         end
     end
+    if ns.TaskAuctionatorTerms then ns.TaskAuctionatorTerms(terms, api) end -- your tasks' materials, each with its cap as maxPrice (Profit.lua)
     local name = "Craftify " .. ns.Tr(ns.LINE_NAMES[plan.line] or "route") -- one list per profession, replaced on each send
     if #terms == 0 then return 0, name end
     if not pcall(api.CreateShoppingList, "Craftify", name, terms) then return nil end
@@ -219,7 +220,7 @@ local function prepFor(st)
                 out[#out + 1] = string.format(ns.Tr("Craft first: %s ×%d from %s"), itemName(id), miss, table.concat(raw, ", "))
                 local ch = sr[1] == ns.plan.line and ns.Chance(sr, ns.state.skill or 0) or 0 -- its own skill points, already in the step's count
                 subRow = subRow or { id = id, n = it.count, at = #out, pts = ch > 0 and math.max(1, math.floor(crafts * ch + 0.5)) or nil }
-            elseif have(id) >= regs[i + 1] then -- some in the bags: craft now, top up on the way (the author: "it says buy milk, I have 47")
+            elseif ns.InBags(id) >= regs[i + 1] then -- some in the bags: craft now, top up on the way (the author: "it says buy milk, I have 47"; U3: bags, not the bank)
                 local src = it and it.source
                 later[#later + 1] = string.format(ns.Tr(src == "vendor" and "%s: the %d you have last ~%d crafts, then buy %d more at a vendor" or "%s: the %d you have last ~%d crafts, then buy %d more at the auction"),
                     itemName(id), have(id), math.floor(have(id) / regs[i + 1]), miss)
@@ -228,6 +229,10 @@ local function prepFor(st)
                 out[#out + 1] = string.format(ns.Tr(src == "vendor" and "Buy: %s ×%d at a vendor" or "Buy: %s ×%d at the auction"), itemName(id), miss)
                     .. ((mail[id] or 0) > 0 and string.format(ns.Tr("  (in your mail: %d)"), mail[id]) or "")
             end
+        else -- U3: enough with the bank, but crafting takes from the bags only
+            local need = math.min(regs[i + 1] * math.ceil((st.mean or st.crafts) - 1e-9), it and (it.min or it.count) or math.huge)
+            local short = need - ns.InBags(id)
+            if short > 0 then out[#out + 1] = string.format(ns.Tr("Take from the bank: %s"), itemName(id) .. " ×" .. short) end
         end
     end
     return out, sub, later, subRow
@@ -243,10 +248,10 @@ local function addWhy(st)
     local at = math.max(ns.state.skill or st.from, math.floor((st.from + st.to - 1) / 2))
     local planned = {}
     for _, s in ipairs(ns.plan.steps) do if s.from <= at then planned[s.spell] = true end end
-    local alts = ns.Alternatives(ns.plan.line, at, ns.plan.ctx, 4, planned)
+    local alts = ns.Alternatives(ns.plan.line, at, ns.plan.ctx, 3, planned)
     if #alts == 0 then return end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(string.format(ns.Tr("Why this recipe (at %d): least gold lost per skill point"), at), 1, 0.82, 0, true)
+    GameTooltip:AddLine(string.format(ns.Tr("Why this recipe (at %d): %s"), at, ns.Tr(ns.WhyTerm(st, ns.plan, alts))), 1, 0.82, 0, true) -- route v2 S4
     for _, a in ipairs(alts) do
         local r = ns.RECIPES[a.spell]
         local c = DIFF[ns.Colour(r, at)] or DIFF.grey
@@ -261,11 +266,12 @@ end
 -- ---------- the game windows we work with ----------
 local function professionWindow() return _G.ProfessionsFrame or _G.TradeSkillFrame end
 
--- select a recipe in the game's profession window (like a click in its list)
+-- select a recipe in the game's profession window (like a click in its list). Only from the player's own click and never in
+-- combat: OpenRecipe from a timer was "CraftPath has been blocked" (error log 12-04, x9: UI.lua:281 in a C_Timer callback)
 local function selectRecipe(spell)
     local pf = _G.ProfessionsFrame
     local cp = pf and pf.CraftingPage
-    if not (cp and pf:IsShown()) then return end
+    if not (cp and pf:IsShown()) or InCombatLockdown() then return end
     local info = safe(C_TradeSkillUI.GetRecipeInfo, spell)
     if not info then return end
     -- OpenRecipe "worked" without selecting anything in game (the author): select in the list, check, then filter by name
@@ -275,19 +281,10 @@ local function selectRecipe(spell)
         local cur = form and form.GetRecipeInfo and safe(form.GetRecipeInfo, form)
         return type(cur) == "table" and cur.recipeID == spell
     end
-    local function pick() if list and list.SelectRecipe then pcall(list.SelectRecipe, list, info, true) end end
-    pick()
     if selected() then return end
-    local box = list and list.SearchBox
-    if box and box.SetText then -- a collapsed category or a filter hides it: type its name in the window's search
-        pcall(box.SetText, box, recipeName(spell))
-        C_Timer.After(0.3, function()
-            pick()
-            if not selected() and C_TradeSkillUI.OpenRecipe then pcall(C_TradeSkillUI.OpenRecipe, spell) end
-        end)
-    elseif C_TradeSkillUI.OpenRecipe then
-        pcall(C_TradeSkillUI.OpenRecipe, spell)
-    end
+    -- only the game's own OpenRecipe: selecting in Blizzard's list or typing in its search box from addon code tainted the
+    -- recipe form, and the player's Create click then got "CraftPath has been blocked" (the author's friend, 12-04)
+    if C_TradeSkillUI.OpenRecipe then pcall(C_TradeSkillUI.OpenRecipe, spell) end
 end
 
 ns.SelectRecipe = selectRecipe -- after a craft row opened the profession window (ProfOpen.lua)
@@ -299,10 +296,9 @@ local lookFor
 local function tryMark(unit)
     if not lookFor or time() - lookFor.t > 900 or InCombatLockdown() then return end
     if (IsInGroup and IsInGroup()) or (IsInInstance and IsInInstance()) then return end -- never move a group's skull (review)
-    if not UnitExists(unit) or not ns.IsNpc(unit, lookFor.name) then return end -- by creature ID (Nav.lua, review #13)
-    if GetRaidTargetIndex(unit) ~= 8 then SetRaidTarget(unit, 8) end -- the skull (the author)
-    local n = UnitName(unit)
-    print("|cffffd100Craftify:|r " .. string.format(ns.Tr("%s is marked with a skull."), (type(n) == "string" and not (issecretvalue and issecretvalue(n))) and n or lookFor.name))
+    if not safe(UnitExists, unit) or not ns.IsNpc(unit, lookFor.name) then return end -- by creature ID (Nav.lua, review #13); safe: never a secret
+    -- no skull any more: SetRaidTarget from an event (no click) is a protected action on this client and brought
+    -- "CraftPath has been blocked" near trainers (the author, 12-04). The green "?" over the name plate (Nav.lua) shows them.
     lookFor = nil
 end
 local function markScan()
@@ -332,8 +328,10 @@ local function pin(zone, x, y, npcName, quiet, why, mapID) -- mapID wins: zone n
     ns.mapTarget = { name = npcName, map = id, x = x / 100, y = y / 100, zone = zone, why = why, auto = quiet or nil }
     if WorldMapFrame and WorldMapFrame:IsShown() and ns.FishMapRender then ns.FishMapRender() end
     if ns.NavPlatesRefresh then pcall(ns.NavPlatesRefresh) end
-    if not quiet then pcall(OpenWorldMap, id) end
+    if ns.QuestButtonsDirty then ns.QuestButtonsDirty() end -- step 25: the target button follows the pin (ProfOpen.lua)
+    if not quiet and not InCombatLockdown() then pcall(OpenWorldMap, id) end -- the map is a protected panel in combat
 end
+ns.Pin = pin -- Profit.lua's earn route rows
 -- the quest's next place, set by itself (no map popping open, no chat line): the map pin and the skull follow the
 -- quest like the game's own quest arrow (the author: "almost on autopilot")
 local lastAuto -- the NPC the quest last pointed at: a pin you clicked yourself wins until the quest moves on (QA)
@@ -342,7 +340,7 @@ function ns.AutoTarget(npc, why)
     local t = ns.mapTarget
     if not (npc and npc.name and npc.x) then -- the quest needs no NPC now (crafting): its own old target goes away
         lastAuto = nil
-        if t and t.auto then ns.mapTarget = nil; if ns.NavPlatesRefresh then pcall(ns.NavPlatesRefresh) end; redraw() end
+        if t and t.auto then ns.mapTarget = nil; if ns.NavPlatesRefresh then pcall(ns.NavPlatesRefresh) end; redraw(); if ns.QuestButtonsDirty then ns.QuestButtonsDirty() end end
         return
     end
     if InCombatLockdown() then return end
@@ -357,14 +355,15 @@ function ns.AutoTarget(npc, why)
 end
 
 -- search the auction for an item (fills the game's search box, like typing it)
-local function searchAH(id)
-    if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return end
-    pcall(function()
-        local bar = AuctionHouseFrame.SearchBar
-        bar.SearchBox:SetText(safe(C_Item.GetItemNameByID, id) or itemName(id))
-        bar:StartSearch()
-    end)
+-- Never Blizzard's own search bar: filling it from addon code tainted the auction's buy flow ("CraftPath has been blocked"
+-- on Buy Now, 12-04). Auctionator's public search runs in its own window; without it, the name goes to chat to type in.
+function ns.SearchAuction(name)
+    if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or not name then return end
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    if api and api.MultiSearchExact and pcall(api.MultiSearchExact, "Craftify", { name }) then return end
+    print(ns.CHAT .. string.format(ns.Tr("Search the auction for: %s"), name))
 end
+local function searchAH(id) ns.SearchAuction(safe(C_Item.GetItemNameByID, id) or itemName(id)) end
 
 -- ---------- the panel ----------
 local P = CreateFrame("Frame", "CraftPathPanel", UIParent, "BackdropTemplate")
@@ -378,16 +377,21 @@ P:SetScript("OnDragStop", function(s) -- docked: remember where the player put i
     if s.mode == "alone" then
         local x, y = s:GetCenter()
         local ux, uy = UIParent:GetCenter()
-        if type(x) == "number" and type(ux) == "number" then CraftPathDB.dock.alone = { x - ux, y - uy } end
+        local us, ps = UIParent:GetEffectiveScale(), s:GetEffectiveScale()
+        local k = (type(us) == "number" and type(ps) == "number" and ps > 0) and us / ps or 1 -- zoomed (corner grip): in the panel's own units
+        if type(x) == "number" and type(ux) == "number" then CraftPathDB.dock.alone = { x - ux * k, y - uy * k } end
         return
     end
     if not h or not h:GetRight() or not s:GetLeft() then return end
     local ps, hs = s:GetEffectiveScale(), h:GetEffectiveScale()
+    local nums = { ps, hs, s:GetLeft(), s:GetTop(), h:GetRight(), h:GetTop() }
+    for i = 1, 6 do if type(nums[i]) ~= "number" then return end end
     CraftPathDB.dock = CraftPathDB.dock or {}
     CraftPathDB.dock[s.mode] = { (s:GetLeft() * ps - h:GetRight() * hs) / ps, (s:GetTop() * ps - h:GetTop() * hs) / ps }
     s:ClearAllPoints(); s:SetPoint("TOPLEFT", h, "TOPRIGHT", CraftPathDB.dock[s.mode][1], CraftPathDB.dock[s.mode][2])
 end)
 frameArt(P)
+ns.AddScaleGrip(P, "panel", 0.5) -- Theme.lua: drag the corner to zoom the panel
 P.tab, P.mode, P.offset, P.shopScope, P.rareFilter = "route", nil, 0, "next", "useful"
 
 local close = ns.MakeButton(P)
@@ -655,7 +659,7 @@ KINDS.done = { h = 22, make = function(f)
 end, fill = function(f, d) f.text:SetText(d.text); f:SetScript("OnClick", nil) end }
 
 -- difficulty bar under a craft: orange / yellow / green / grey from the recipe's thresholds, a white tick at your skill
--- and a teal tick where the route moves on to the next recipe (like MasterCraft's bar)
+-- and a teal tick where the route moves on to the next recipe
 local function diffBar(parent, h, labels)
     local b = CreateFrame("Frame", nil, parent); b:SetHeight(h)
     b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0, 0, 0, 0.55)
@@ -728,8 +732,14 @@ end, fill = function(f, d)
     local toolBuy = st.tools and st.tools[1] and (" Not in your bags: " .. itemName(st.tools[1].id) .. " ~" .. money(st.tools[1].price) .. " (counted).") or ""
     local prep, sub, later, subRow = prepFor(st)
     if subRow then table.remove(prep, subRow.at) end -- shown as its own row instead
-    f.subText:SetText(subRow and ns.SubRowText(subRow) or ""); f.subIcon:SetShown(subRow ~= nil); f.subText:SetShown(subRow ~= nil)
-    if subRow then f.subIcon:SetTexture(itemIcon(subRow.id)) end
+    f.subText:SetText(subRow and ("1) " .. ns.SubRowText(subRow)) or ""); f.subIcon:SetShown(subRow ~= nil); f.subText:SetShown(subRow ~= nil)
+    -- the in-between craft comes first, so it sits first: 1) make it, 2) this step (the author's friend: "it says craft the gloves
+    -- before I have the gloves they need")
+    f.subIcon:ClearAllPoints(); f.what:ClearAllPoints()
+    if subRow then
+        f.subIcon:SetTexture(itemIcon(subRow.id)); f.subIcon:SetPoint("TOPLEFT", f.name, "BOTTOMLEFT", 0, -3)
+        f.what:SetPoint("TOPLEFT", f.subIcon, "BOTTOMLEFT", 0, -3); f.what:SetText("2) " .. (f.what:GetText() or ""))
+    else f.what:SetPoint("TOPLEFT", f.name, "BOTTOMLEFT", 0, -3); f.subIcon:SetPoint("TOPLEFT", f.what, "BOTTOMLEFT", 0, -3) end
     local needSlots, freeSlots = ns.SpaceFor(st)
     if needSlots then -- not enough room for everything this step makes
         table.insert(prep, 1, "|cffff5050" .. string.format(ns.Tr("Bags: %d crafts need ~%d slots, %d free: make room (sell what you crafted)"), st.crafts, needSlots, freeSlots) .. "|cffff9a4d")
@@ -858,16 +868,39 @@ KINDS.hint = { h = 46, make = function(f)
     cardArt(f, 0.3, 0.9, 0.85)
     f.text = fs(f, "GameFontHighlightSmall"); f.text:SetPoint("TOPLEFT", 10, -8); f.text:SetPoint("BOTTOMRIGHT", -10, 6)
     f.text:SetWordWrap(true); f.text:SetJustifyV("TOP")
-end, fill = function(f, d) f.text:SetText(d.text); f:SetScript("OnClick", d.onClick); f:SetScript("OnEnter", nil) end }
+end, fill = function(f, d) f.text:SetText(d.text); f:SetScript("OnClick", d.onClick); f:SetScript("OnEnter", nil); if d.tip then tip(f, d.tip) end end } -- tip: a task's plan / fact details
 
 -- "(for Barbecued Buzzard Wing)": which recipes a bought material is for (a raw item and its dish read alike)
 local function forWhat(o, max) -- max 0: only the rank quest's part
     if o.recipe then return "" end
     local bits = {}
-    if o.topUp then bits[1] = ns.Tr("(top up: you can craft first)") end
+    local t = type(o.topUp) == "table" and o.topUp -- route v2 O4: the exact amount and what it reaches
+    if t then bits[1] = t.target and string.format(ns.Tr("(craft first, then %d more to reach %s, %d)"), t.n, recipeName(t.target), t.to)
+        or string.format(ns.Tr("(craft first, then %d more to finish the stage, %d)"), t.n, t.to)
+    elseif o.topUp then bits[1] = ns.Tr("(top up: you can craft first)") end
+    if o.portion then -- O6: what the purse covers now, and the sale that would cover the rest
+        bits[#bits + 1] = (o.portion.n > 0 and string.format(ns.Tr("(you have %s: buy %d now)"), money(o.portion.money), o.portion.n)
+            or string.format(ns.Tr("(you have %s)"), money(o.portion.money)))
+            .. (o.portion.sell and string.format(ns.Tr(", or sell %s first"), itemName(o.portion.sell)) or "")
+    end
+    if o.none then -- O7: never "sold out" before your own search proved it; one farm line (D5)
+        bits[#bits + 1] = ns.Tr(o.none == "sold" and "(sold out at the auction)" or "(none on the auction now: check again later)")
+            .. (o.farmAlt and o.farmAlt.name and string.format(ns.Tr(" or farm: %s"), o.farmAlt.name) or "")
+    end
     max = max or 2
     if max > 0 and o.uses and o.uses[1] and not o.topUp then bits[#bits + 1] = string.format(ns.Tr("(for %s)"), ns.UsesText(o.uses, max)) end
     if o.forQuest then bits[#bits + 1] = string.format(ns.Tr("(%d for the quest \"%s\")"), o.questN or 0, o.forQuest) end
+    if (o.kind == "ah" or o.kind == "vendor") and (o.id or 0) > 0 then -- U3/U5: where the counted ones are, and what you mailed away
+        local bags = ns.InBags(o.id)
+        local bank, mail = math.max(0, ns.Have(o.id) - bags), ns.InMail(o.id)
+        if bank > 0 then bits[#bits + 1] = string.format(ns.Tr("(+%d in the bank)"), bank) end
+        if mail > 0 then bits[#bits + 1] = string.format(ns.Tr("(+%d in the mail)"), mail) end
+        local s = not o.done and ns.SentOf and ns.SentOf(o.id)
+        if s then
+            local ago = ns.Duration(math.max(60, time() - (s.t or 0)))
+            bits[#bits + 1] = s.to and string.format(ns.Tr("(mailed %d to %s %s ago)"), s.n or 0, s.to, ago) or string.format(ns.Tr("(mailed %d %s ago)"), s.n or 0, ago)
+        end
+    end
     return bits[1] and ("  |cffa8977a" .. table.concat(bits, " ") .. "|r") or ""
 end
 ns.ForWhat = forWhat -- the offline test
@@ -921,12 +954,14 @@ local function questText(o, short)
         if o.at then return string.format(ns.Tr("%s: you can learn it at skill %d; until then buy it or ask a crafter"), recipeName(o.spell), o.at) end
         return string.format(ns.Tr("Get the recipe for %s: %s"), recipeName(o.spell), whereRecipe(ns.RECIPES[o.spell], o.spell))
     end
-    if o.kind == "space" then return string.format(ns.Tr("Make room in your bags: %d crafts need ~%d slots, %d free"), o.crafts, o.need, o.got) end
+    if o.kind == "space" then return string.format(ns.Tr("Make room in your bags: %d crafts need ~%d slots, %d free"), o.crafts, o.need, o.got)
+        .. ((o.greys or 0) > 0 and ("  " .. string.format(ns.Tr("%d grey items: Sell greys at a vendor (%s)"), o.greys, ns.Money(o.greyWorth or 0, true))) or "") end
     if o.kind == "collect" then
         local b = o.best
         if b then return string.format(ns.Tr("Keep %s: %s (%s)"), itemName(o.id), b.name, b.spot[1]) end
         return string.format(ns.Tr("Keep %s"), itemName(o.id))
     end
+    if o.recipeOpt then return string.format(ns.Tr("%s: not on your route - learn it or sell ~%s"), itemName(o.id), money(o.each or 0)) end -- A3
     if o.adv then return ns.SellAdviceText(itemName(o.id), o.adv) end -- the auction clearly pays (SellAdvice.lua)
     if o.surplus then return string.format(ns.Tr("%s: ~%d more than the route needs — sell or keep for later"), itemName(o.id), o.need) end
     if o.keep then return string.format(ns.Tr("%s: %d kept for %d+"), itemName(o.id), o.need, o.keep) end
@@ -953,15 +988,17 @@ local function questText(o, short)
     local who, where = npc.name or ns.Tr("your profession trainer"), at(npc)
     if o.kind == "rank" and o.cap == 75 then return string.format(ns.Tr(QTEXT.learn), ns.Tr(ns.LINE_NAMES[ns.plan.line] or "the profession"), who, where) end
     if o.kind == "rank" then return string.format(ns.Tr(QTEXT.rank), ns.Tr(ns.RANK_NAME[o.cap] or "next"), who, where) end
-    if o.kind == "learn" and o.here and not o.at then return string.format(ns.Tr("Learn %s here (%s)"), recipeName(o.spell), who) end
-    if o.kind == "learn" then return string.format(ns.Tr(QTEXT.learn), recipeName(o.spell), who, where) .. (o.at and ("  |cffa8977a" .. string.format(ns.Tr("(from skill %d)"), o.at) .. "|r") or "") end
+    local later = (o.kind == "learn" and o.later and not o.at) and ("  |cff9fd0ff" .. string.format(ns.Tr("(for later: %s)"), money(o.cost or 0)) .. "|r") or "" -- A2
+    if o.kind == "learn" and o.here and not o.at then return string.format(ns.Tr("Learn %s here (%s)"), recipeName(o.spell), who) .. later end
+    if o.kind == "learn" then return string.format(ns.Tr(QTEXT.learn), recipeName(o.spell), who, where) .. (o.at and ("  |cffa8977a" .. string.format(ns.Tr("(from skill %d)"), o.at) .. "|r") or "") .. later end
     if o.kind == "mail" then return string.format(ns.Tr(QTEXT.mail), itemName(o.id)) end
     if o.kind == "ah" and o.id < 0 and ns.DEBand(o.id) then
         local b = ns.DEBand(o.id)
         return string.format(ns.Tr("Buy at the auction: any greens of item level %d-%d to disenchant, up to %s each"), b.lo, b.max, money(ns.DECap(o.id, ns.plan.ctx.live, ns.plan.ctx.vendorOnly))) -- the price limit on the line itself (beginner QA)
     end
     if o.kind == "ah" then -- with what the next stage needs on the same visit
-        local more = (o.aheadFrom and o.ahead and o.ahead < o.need) and string.format(ns.Tr("(+%d for skill %d-%d, same trip)"), o.ahead, o.aheadFrom, o.aheadTo or o.aheadFrom)
+        local more = o.leaveFrom and string.format(ns.Tr("(buy before you leave: needed at %d-%d)"), o.leaveFrom, o.leaveTo)
+            or (o.aheadFrom and o.ahead and o.ahead < o.need) and string.format(ns.Tr("(+%d for skill %d-%d, same trip)"), o.ahead, o.aheadFrom, o.aheadTo or o.aheadFrom)
             or o.aheadFrom and string.format(ns.Tr("(for skill %d-%d, same trip)"), o.aheadFrom, o.aheadTo or o.aheadFrom)
             or o.ahead and string.format(ns.Tr("(+%d for later stages, same trip)"), o.ahead)
         return string.format(ns.Tr(QTEXT.ah), itemName(o.id)) .. (more and (forWhat(o, 0) .. "  |cff9fd0ff" .. more .. "|r") or forWhat(o))
@@ -970,12 +1007,21 @@ local function questText(o, short)
     if o.kind == "vendor" then
         if npc.name then
             local away = npc.zone and npc.zone ~= ns.HereZone() and ("  |cffa8977a" .. ns.Tr("(another zone)") .. "|r") or ""
-            if o.aheadFrom and o.ahead and o.ahead < o.need then away = away .. "  |cff9fd0ff" .. string.format(ns.Tr("(+%d for skill %d-%d, same trip)"), o.ahead, o.aheadFrom, o.aheadTo or o.aheadFrom) .. "|r"
+            if o.forLater then -- A1: bought here, learned from the bags when its stage comes
+                away = away .. "  |cff9fd0ff" .. string.format(ns.Tr("(recipe for later: learn it at skill %d)"), (ns.RECIPES[o.forLater] and ns.RECIPES[o.forLater][4]) or o.aheadFrom or 0) .. "|r"
+                    .. (o.optional and ("  |cffa8977a" .. ns.Tr("(optional)") .. "|r") or "")
+            elseif o.leaveFrom then away = away .. "  |cff9fd0ff" .. string.format(ns.Tr("(buy before you leave: needed at %d-%d)"), o.leaveFrom, o.leaveTo) .. "|r"
+            elseif o.aheadFrom and o.ahead and o.ahead < o.need then away = away .. "  |cff9fd0ff" .. string.format(ns.Tr("(+%d for skill %d-%d, same trip)"), o.ahead, o.aheadFrom, o.aheadTo or o.aheadFrom) .. "|r"
             elseif o.aheadFrom then away = away .. "  |cff9fd0ff" .. string.format(ns.Tr("(for skill %d-%d, same trip)"), o.aheadFrom, o.aheadTo or o.aheadFrom) .. "|r"
             elseif o.ahead then away = away .. "  |cff9fd0ff" .. string.format(ns.Tr("(+%d for later stages, same trip)"), o.ahead) .. "|r" end
             return string.format(ns.Tr(QTEXT.vendor), npc.name, at(npc), itemName(o.id)) .. (away == "" and forWhat(o, 1) or (forWhat(o, 0) .. away)) -- a long vendor line: the place first, then the use
         end
         return string.format(ns.Tr(QTEXT.vendorAny), itemName(o.id)) .. forWhat(o)
+    end
+    if o.kind == "pattern" and o.held then -- A3: a recipe item you hold for a route step
+        local note = o.inMail and ns.Tr("(take it from the mail first)") or o.inBank and ns.Tr("(take it from the bank first)")
+            or o.at and string.format(ns.Tr("(learn it at skill %d)"), o.at) or nil
+        return string.format(ns.Tr("Recipe in your bags: %s - learn it"), itemName(o.id)) .. (note and ("  |cffa8977a" .. note .. "|r") or "")
     end
     if o.kind == "pattern" then -- not bought yet: say so, the buy step above comes first (the author: "it isn't even in my bag")
         local where = ""
@@ -993,6 +1039,9 @@ local function questText(o, short)
     if ns.RECIPES[o.spell] and ns.RECIPES[o.spell].de then
         if o.need > 20 then return string.format(ns.Tr("Disenchant greens until skill %d (~%d items, not every one a point)"), o.need, o.crafts or 0) end
         return string.format(ns.Tr("Disenchant greens until skill %d: +1 per item below 20"), o.need)
+    end
+    if o.over then -- route v2 O1: the leftovers of a step that ended early (the author D4)
+        return string.format(ns.Tr("Keep crafting %s: %d left, ~%d points"), recipeName(o.spell), o.overN or 0, math.max(1, (o.need or 0) - (o.got or 0))) .. ns.CreateHint(o)
     end
     return string.format(ns.Tr(QTEXT.craft), recipeName(o.spell), o.need)
         .. (o.feeds and ("  |cffa8977a" .. string.format(ns.Tr("(makes %d; %d go into %s)"), o.makes or 0, o.feeds, ns.UsesText(o.feedFor)) .. "|r") or "")
@@ -1032,7 +1081,7 @@ function ns.DETooltip(id)
             GameTooltip:AddDoubleLine("   " .. row.name .. " (" .. row.ilvl .. ")", money(row.price) .. (row.live and "" or " *"), 1, 1, 1, 0.8, 0.8, 0.8)
         end
     end
-    GameTooltip:AddLine(string.format(ns.Tr("Its dust and essences are worth ~%s an item: you use them on the next steps or sell them. * = price from the snapshot."), money(ns.plan.ctx.sellWhere(b.oid) or 0)), 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine(string.format(ns.Tr("Its dust and essences are worth ~%s an item: you use them on the next steps or sell them. * = an estimate until your first scan."), money(ns.plan.ctx.sellWhere(b.oid) or 0)), 0.7, 0.7, 0.7, true)
     GameTooltip:AddLine(string.format(ns.Tr("Don't pay more than ~%s for one."), money(ns.DECap(id, ns.plan.ctx.live, ns.plan.ctx.vendorOnly))), 1, 0.82, 0, true)
 
 end
@@ -1048,7 +1097,10 @@ local function questAct(o)
     end
     if (o.kind == "ah" or o.kind == "sell") and AuctionHouseFrame and AuctionHouseFrame:IsShown() then return function() searchAH(o.id) end end -- buy it, or see what it sells for
     if o.kind == "ah" and o.id > 0 then -- away from the auction: the Shopping tab, this item first, and how to refresh prices (the author)
-        return function() P.tab, P.offset, P.shopScope, P.shopFocus = "shop", 0, "next", o.id; P.Render() end
+        return function()
+            if not o.done and ns.MerchantFill(o.id, (o.need or 1) - (o.got or 0)) then return end -- a merchant here sells it: the rest goes into the Buy box (ProfOpen.lua, D1)
+            P.tab, P.offset, P.shopScope, P.shopFocus = "shop", 0, "next", o.id; P.Render()
+        end
     end
     if (o.kind == "farm" or o.kind == "collect") and o.best then -- the map: where they stand, a skull over the first one you see
         return function() ns.farmMapSrc, ns.farmMapItem = o.best.src, o.id; pin(o.best.spot[1], o.best.spot[2], o.best.spot[3], o.best.kind ~= "n" and o.best.name or nil, nil, nil, o.best.spot.map) end
@@ -1056,7 +1108,12 @@ local function questAct(o)
     if (o.kind == "learn" or o.kind == "rank" or o.kind == "turnin") then
         return function() if not (o.spell and P.TrainerSelect(o.spell)) and npc and npc.x then pin(npc.zone, npc.x, npc.y, npc.name) end end
     end
-    if o.kind == "vendor" and npc and npc.x then return function() pin(npc.zone, npc.x, npc.y, npc.name) end end
+    if o.kind == "vendor" then -- at a merchant that sells it: your click buys the ones still missing (ProfOpen.lua); else the vendor on the map
+        return function()
+            if not o.done and ns.MerchantFill(o.id, (o.need or 1) - (o.got or 0)) then return end
+            if npc and npc.x then pin(npc.zone, npc.x, npc.y, npc.name) end
+        end
+    end
     if o.kind == "pattern" and have(o.id) > 0 then -- open the bags: the recipe glows there (right-click it to learn)
         return function() if OpenAllBags then pcall(OpenAllBags) end; if ns.BagsRefresh then ns.BagsRefresh() end end
     end
@@ -1065,6 +1122,19 @@ local function questAct(o)
     if (o.kind == "make" or o.kind == "craft") and o.spell and not (ns.RECIPES[o.spell] and ns.RECIPES[o.spell].de) then return function() selectRecipe(o.spell) end end
 end
 ns.QuestAct = questAct -- the offline test
+-- a quest row's text as shown: U2 "here" relabels in place; U1 "(already had)"; U11 <= 60 letters, the tooltip has the rest
+function ns.QRowText(d)
+    local o = d.o
+    local buyN = not o.done and (o.kind == "vendor" or o.kind == "ah") and (o.id or 0) > 0 and ns.MerchantIndexOf(o.id) and (o.need or 1) - (o.got or 0)
+    local full = (o.done and "|cff8a8a8a" or o.isNext and "|cffffd100> |r" or "") .. ((o.hereNow and not o.done) and ("|cff7fd17f" .. ns.Tr("Here:") .. "|r ") or "")
+        .. questText(o, d.short) .. ((o.done and d.had) and ("  " .. ns.Tr("(already had)")) or "") .. (o.done and "|r" or "")
+        .. ((buyN and buyN > 0) and ("  |cff7fff7f" .. string.format(ns.Tr("(click: put %d in the Buy box)"), buyN) .. "|r") or "")
+    local shown, cut = ns.Budget(full)
+    if cut and o.createN and not o.createAll and not o.done and not shown:find((ns.CreateHint(o):gsub("^%s+", "")), 1, true) then
+        shown = ns.Budget(shown .. "  |cffffd100" .. string.format(ns.Tr("Create %d"), o.createN) .. "|r", ns.ROW_CHARS + 10) -- Create All would eat more: never hidden
+    end
+    return shown
+end
 local qDone = {} -- objective key -> done at the last fill: a step that just got done pops its tick once
 KINDS.qobj = { h = 28, make = function(f)
     f.box = f:CreateTexture(nil, "ARTWORK"); f.box:SetSize(16, 16); f.box:SetPoint("LEFT", 4, 0)
@@ -1101,7 +1171,7 @@ end, fill = function(f, d)
     if o.kind == "rank" or o.kind == "turnin" then setIcon(f.icon, f.iconB, nil); f.icon:SetTexture(safe(C_Spell.GetSpellTexture, LINE_SPELL[ns.plan.line]) or 134400)
     elseif o.kind == "target" then setIcon(f.icon, f.iconB, nil); f.icon:SetTexture(ns.SLOT_ICONS[o.slot] or 134400)
     else setIcon(f.icon, f.iconB, icon and icon ~= 0 and icon or 134400) end -- negative: a stand-in with its own icon
-    f.text:SetText((o.done and "|cff8a8a8a" or o.isNext and "|cffffd100> |r" or "") .. questText(o, d.short) .. (o.done and "|r" or ""))
+    f.text:SetText(ns.QRowText(d))
     f.count:SetText(o.done and "" or questCount(o))
     local cw = f.count:GetStringWidth() or 0 -- the text stops before the count (the author: "...до навыка 205навык 204/205")
     local rw = f:GetWidth() -- the row itself: narrower than the panel by the scroll bar
@@ -1190,7 +1260,8 @@ end, fill = function(f, d)
         .. (badge[p.risk] ~= "" and ("  " .. badge[p.risk]) or ""))
     local where = p.mode == "vendor" and ns.Tr("to a vendor") or ns.Tr("at the auction")
     -- the auction only takes so many a day: income per day at your share of the demand; a vendor takes all: per hour
-    local bits = { string.format(ns.Tr("make %d"), p.make), where, p.daily and string.format(ns.Tr("~%s a day (demand ~%d a day)"), money(p.daily), p.sells)
+    local bits = { string.format(ns.Tr("make %d"), p.make), where, p.daily and (p.mine and string.format(ns.Tr("~%s a day (your sales: ~%d a day)"), money(p.daily), p.perDay)
+        or string.format(ns.Tr("~%s a day (your ~%d of ~%d sold a day)"), money(p.daily), p.perDay or 1, p.sells))
         or string.format(ns.Tr("~%s an hour"), money(p.perHour)) }
     if p.payback then bits[#bits + 1] = string.format(ns.Tr("learn %s, pays back after %d crafts"), money(p.learn), p.payback)
     elseif p.owned then bits[#bits + 1] = ns.Tr("the pattern is in your bags") end
@@ -1200,7 +1271,7 @@ end, fill = function(f, d)
     f:SetAlpha(p.stale and 0.6 or 1)
     f:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     f:SetScript("OnClick", function(_, button)
-        if button == "RightButton" then if ns.ProfitToAuctionator then ns.ProfitToAuctionator(p) end
+        if button == "RightButton" then ns.TaskMenu(f, p) -- add it to your tasks, or its materials to Auctionator (Profit.lua)
         elseif AuctionHouseFrame and AuctionHouseFrame:IsShown() then searchAH(p.id)
         else selectRecipe(p.spell) end
     end)
@@ -1210,12 +1281,14 @@ end, fill = function(f, d)
         GameTooltip:AddDoubleLine(ns.Tr("Profit a craft"), money(p.each), 1, 1, 1, 0.5, 1, 0.5)
         if p.mode == "ah" then
             GameTooltip:AddLine(ns.Tr("Auction: the lowest listing minus an undercut, after the 5% cut and the deposit you lose on unsold postings. Sell a few a day, not all at once."), 0.8, 0.8, 0.8, true)
-            GameTooltip:AddLine(string.format(ns.Tr("Price from: %s"), ns.Tr(p.src or "snapshot")), 0.8, 0.8, 0.8)
+            GameTooltip:AddLine(string.format(ns.Tr("Price from: %s"), ns.Tr((p.src == nil or p.src == "snapshot") and "estimate" or p.src)), 0.8, 0.8, 0.8)
         else
             GameTooltip:AddLine(ns.Tr("Vendor: a fixed price, a sure sale. Check the material prices right before you buy."), 0.8, 0.8, 0.8, true)
         end
-        if p.matsOld then GameTooltip:AddLine(ns.Tr("Some material prices are old (market snapshot): check them at the auction first."), 1, 0.55, 0.3, true) end
-        GameTooltip:AddLine(ns.Tr("Click: open the recipe (at the auction: see the item's price). Right-click: its materials to Auctionator."), 0.5, 1, 0.5, true)
+        if p.matsOld then GameTooltip:AddLine(ns.Tr("Some material prices are estimates (no scan yet): check them at the auction first."), 1, 0.55, 0.3, true) end
+        local st = ns.SellThrough and ns.SellThrough(p.id) -- how fast your own listings sold (Ledger.lua)
+        if st and st.posted > 0 then GameTooltip:AddLine(ns.SellThroughText(st), 0.6, 0.85, 1, true) end
+        GameTooltip:AddLine(ns.Tr("Click: open the recipe (at the auction: see the item's price). Right-click: add it to your tasks, or its materials to Auctionator."), 0.5, 1, 0.5, true)
     end)
 end }
 
@@ -1362,7 +1435,7 @@ end, fill = function(f, d)
         local favor = false
         for _, l in ipairs(d.lines) do GameTooltip:AddLine(l, 1, 1, 1, true); favor = favor or l:find("Merchant's Favor", 1, true) ~= nil end
         if favor then GameTooltip:AddLine("Merchant's Favor: a currency your supply faction pays for filled Waylaid Crates.", 0.8, 0.8, 0.8, true) end
-        if e.profit and e.profit > 0 then GameTooltip:AddLine("Crafting one and selling it at the auction makes about " .. money(e.profit) .. " (market snapshot or your check).", 0.6, 1, 0.6, true) end    end)
+        if e.profit and e.profit > 0 then GameTooltip:AddLine("Crafting one and selling it at the auction makes about " .. money(e.profit) .. " (an estimate or your check).", 0.6, 1, 0.6, true) end    end)
 end }
 
 KINDS.faction = { h = 40, make = function(f)
@@ -1392,29 +1465,9 @@ end, fill = function(f, d)
     end)
 end }
 
--- Craftsman's Writs (Forever): get the writ (Sealed Journeyman/Expert/Artisan Writs drop from mobs and chests, or buy it
--- at the auction), craft the item it asks for, bring both to the customer named on the writ; each order once a day.
--- Customers and places: the names on the writs, placed with the world DB (2026-11).
-local WRIT_CUSTOMERS = {
-    { "Ziz Fizziks", "Stonetalon Mountains", 59.0, 62.4 }, { "Kixxle", "Wetlands", 50.2, 37.8 }, { "Kzixx", "Duskwood", 81.8, 19.8 },
-    { "\"Plucky\" Johnson", "Thousand Needles", 79.6, 75.6 }, { "Muggol Breezebeard", "Arathi Highlands", 48.8, 55.8 },
-    { "Alyce", "Arathi Highlands", 34.0, 23.2 }, { "Kum'isha the Collector", "Blasted Lands" }, { "Hastings", "Deadwind Pass" },
-}
--- the customer of a writ in your bags: the game's own tooltip of the writ names them
-local function writCustomer(writ)
-    local data = C_TooltipInfo and C_TooltipInfo.GetItemByID and safe(C_TooltipInfo.GetItemByID, writ)
-    if type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
-    for _, line in ipairs(data.lines) do
-        local t = line.leftText
-        if type(t) == "string" and not (issecretvalue and issecretvalue(t)) then
-            for _, c in ipairs(WRIT_CUSTOMERS) do if t:find(c[1], 1, true) then return c end end
-        end
-    end
-end
-local function searchAHName(name)
-    if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return end
-    pcall(function() local bar = AuctionHouseFrame.SearchBar; bar.SearchBox:SetText(name); bar:StartSearch() end)
-end
+-- Craftsman's Writs (Forever): get the writ (it drops, or buy it at the auction), craft or buy the item it asks for, bring
+-- both to the customer named on the writ; each order once a day. Customers and places: learned in game (Collect.lua).
+local function searchAHName(name) ns.SearchAuction(name) end
 
 -- an order you hold (its writ is in your bags): what's left to finish it today, with one button per way to do it
 KINDS.writtodo = { h = 58, make = function(f)
@@ -1429,11 +1482,11 @@ KINDS.writtodo = { h = 58, make = function(f)
     f.map:SetPoint("TOPRIGHT", -10, -10); f.craft:SetPoint("RIGHT", f.map, "LEFT", -4, 0); f.find:SetPoint("RIGHT", f.craft, "LEFT", -4, 0)
 end, fill = function(f, d)
     local row = d.row
-    local q, w = row.quest, row.w
-    local got, need = have(w[2]), w[3]
-    setIcon(f.icon, f.iconB, w[2])
-    f.name:SetText(itemName(w[2]) .. (need > 1 and (" ×" .. need) or "") .. "  |cffa8977a+" .. q[3] .. " rep|r")
-    local spell = row.mine and ns.WritMaker(w[2])
+    local item, need = row.item, row.n
+    local got = item > 0 and ns.HaveUnbound(item) or 0
+    setIcon(f.icon, f.iconB, item > 0 and item or row.id)
+    f.name:SetText((item > 0 and itemName(item) or itemName(row.id)) .. (need > 1 and (" ×" .. need) or "") .. "  |cffa8977a" .. (row.rep and ("+" .. row.rep .. " rep") or "rep ?") .. "|r")
+    local spell = (row.state == "craft" or row.state == "learn") and row.spell
     local r = spell and ns.RECIPES[spell]
     local matsTxt = ""
     if r and got < need then
@@ -1442,19 +1495,19 @@ end, fill = function(f, d)
         matsTxt = string.format("  ·  materials in bags %d/%d", g, n)
     end
     if got >= need then f.step:SetText("|cff7fd17fItem ready.|r Bring the writ and the item to the customer.")
-    elseif row.itemSrc == "craft" then f.step:SetText("Craft it (cheapest, ~" .. money(row.item * (need - got)) .. ")" .. matsTxt)
-    else f.step:SetText("Buy it at the auction (~" .. money((row.item or 0) * (need - got)) .. ")" .. (r and matsTxt or "")) end
-    f.where:SetText(row.place and ("Customer: " .. row.place[1] .. ", " .. row.place[2]) or "Customer: named on the writ.")
+    elseif row.costSrc == "craft" then f.step:SetText("Craft it (cheapest, ~" .. money(row.cost * (need - got)) .. ")" .. matsTxt)
+    else f.step:SetText("Buy it at the auction (~" .. money((row.cost or 0) * (need - got)) .. ")" .. (r and matsTxt or "")) end
+    f.where:SetText(row.place and ("Customer: " .. row.place[1] .. ", " .. (row.place[2] and ns.ZoneName(row.place[2]) or "?")) or "Customer: named on the writ.")
     local atAH = AuctionHouseFrame and AuctionHouseFrame:IsShown()
-    f.find:SetShown(got < need and atAH); f.find:SetScript("OnClick", function() searchAH(w[2]) end)
+    f.find:SetShown(got < need and atAH and item > 0); f.find:SetScript("OnClick", function() searchAH(item) end)
     f.craft:SetShown(got < need and spell ~= nil); f.craft:SetScript("OnClick", function() selectRecipe(spell) end)
     f.map:SetShown(row.place ~= nil and row.place[3] ~= nil); f.map:SetScript("OnClick", function() pin(row.place[2], row.place[3], row.place[4], row.place[1]) end)
     f:SetScript("OnClick", nil)
     tip(f, function()
-        GameTooltip:AddLine(q[2])
+        GameTooltip:AddLine(row.w.name or itemName(row.id))
         GameTooltip:AddLine("You have the writ. To finish:", 1, 0.82, 0)
         GameTooltip:AddLine((got >= need and "|cff7fd17f1. Item: done.|r" or ("1. Item: " .. got .. "/" .. need .. (spell and " (craft it or buy it)" or " (buy it)"))), 1, 1, 1, true)
-        GameTooltip:AddLine("2. Bring the writ and the item to the customer" .. (row.place and (": " .. row.place[1] .. ", " .. row.place[2]) or "") .. ".", 1, 1, 1, true)
+        GameTooltip:AddLine("2. Bring the writ and the item to the customer" .. (row.place and (": " .. row.place[1] .. ", " .. (row.place[2] and ns.ZoneName(row.place[2]) or "?")) or "") .. ".", 1, 1, 1, true)
         GameTooltip:AddLine("Find searches the auction (you press Buy yourself), Craft opens the recipe, Map pins the customer.", 0.8, 0.8, 0.8, true)
     end)
 end }
@@ -1470,62 +1523,65 @@ KINDS.writ = { h = 36, make = function(f)
     f.writB = iconButton(f); f.writB:SetPoint("LEFT", 4, 0)
     f.itemB = iconButton(f); f.itemB:SetPoint("LEFT", f.writB, "RIGHT", 3, 0)
     f.icon, f.iconB = f.itemB.icon, f.itemB.iconB
+    f.mine = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); f.mine:SetSize(92, 18); f.mine:SetPoint("RIGHT", -4, 0)
     f.name = fs(f, "GameFontHighlight"); f.name:SetPoint("TOPLEFT", f.itemB, "TOPRIGHT", 8, 0); f.name:SetWidth(W - 260)
     f.sub = fs(f, "GameFontHighlightSmall", MUTED[1], MUTED[2], MUTED[3]); f.sub:SetPoint("BOTTOMLEFT", f.itemB, "BOTTOMRIGHT", 8, 1); f.sub:SetWidth(W - 260)
-    f.rep = fs(f, "GameFontNormalSmall"); f.rep:SetPoint("TOPRIGHT", -6, -4); f.rep:SetJustifyH("RIGHT")
-    f.per = fs(f, "GameFontHighlightSmall"); f.per:SetPoint("BOTTOMRIGHT", -6, 4); f.per:SetJustifyH("RIGHT")
+    f.rep = fs(f, "GameFontNormalSmall"); f.rep:SetPoint("TOPRIGHT", f.mine, "TOPLEFT", -6, 2); f.rep:SetJustifyH("RIGHT")
+    f.per = fs(f, "GameFontHighlightSmall"); f.per:SetPoint("BOTTOMRIGHT", f.mine, "BOTTOMLEFT", -6, -4); f.per:SetJustifyH("RIGHT")
 end, fill = function(f, d)
     local row = d.row
-    local q, w = row.quest, row.w
-    setIcon(f.icon, f.iconB, w[2])
-    setIcon(f.writB.icon, f.writB.iconB, w[1])
+    local item, n = row.item, row.n
+    setIcon(f.icon, f.iconB, item > 0 and item or row.id)
+    setIcon(f.writB.icon, f.writB.iconB, row.id)
     local atAH0 = AuctionHouseFrame and AuctionHouseFrame:IsShown()
-    local spell0 = row.mine and ns.WritMaker(w[2])
+    local spell0 = row.spell
     -- the writ icon: the game's tooltip of the writ + its auction price; click = search it
-    f.writB:SetScript("OnClick", function() searchAHName(q[2]) end)
+    f.writB:SetScript("OnClick", function() searchAHName(ns.WritName(row)) end)
     tip(f.writB, function()
-        pcall(GameTooltip.SetItemByID, GameTooltip, w[1])
+        pcall(GameTooltip.SetItemByID, GameTooltip, row.id)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddDoubleLine("Writ on the auction" .. (row.writSrc == "auctionator" and " (Auctionator)" or ""), row.writ and money(row.writ) or (row.writ == false and "none today" or "not checked"), 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Writ on the auction" .. (row.writSrc == "auctionator" and " (Auctionator)" or ""), row.writ and money(row.writ) or "not checked", 1, 0.82, 0, 1, 1, 1)
         GameTooltip:AddLine(atAH0 and "Click: search the writ at the auction." or "At the auction: click to search the writ.", 0.5, 1, 0.5)
     end)
     -- the item icon: buy price, craft price, which is cheaper; click = search it, or open its recipe
-    f.itemB:SetScript("OnClick", function() if atAH0 then searchAH(w[2]) elseif spell0 then selectRecipe(spell0) end end)
+    f.itemB:SetScript("OnClick", function() if atAH0 and item > 0 then searchAH(item) elseif spell0 then selectRecipe(spell0) end end)
     tip(f.itemB, function()
-        pcall(GameTooltip.SetItemByID, GameTooltip, w[2])
+        if item > 0 then pcall(GameTooltip.SetItemByID, GameTooltip, item) else GameTooltip:AddLine("The item is learned when you see the writ in game.") end
         GameTooltip:AddLine(" ")
-        GameTooltip:AddDoubleLine("Buy it" .. (w[3] > 1 and (" ×" .. w[3]) or ""), row.buy and money(row.buy * w[3]) or "no price", 1, 0.82, 0, 1, 1, 1)
-        if row.craft then GameTooltip:AddDoubleLine("Craft it (materials)", money(row.craft * w[3]), 1, 0.82, 0, 1, 1, 1) end
-        if row.itemSrc then GameTooltip:AddLine(row.itemSrc == "craft" and "Crafting is cheaper." or "Buying is cheaper.", 0.5, 1, 0.5) end
+        GameTooltip:AddDoubleLine("Buy it" .. (n > 1 and (" ×" .. n) or ""), row.buy and money(row.buy * n) or "no price", 1, 0.82, 0, 1, 1, 1)
+        if row.craft then GameTooltip:AddDoubleLine("Craft it (materials)", money(row.craft * n), 1, 0.82, 0, 1, 1, 1) end
+        if row.costSrc then GameTooltip:AddLine(row.costSrc == "craft" and "Crafting is cheaper." or "Buying is cheaper.", 0.5, 1, 0.5) end
         GameTooltip:AddLine(atAH0 and "Click: search the item at the auction." or spell0 and "Click: open the recipe in your profession window." or "At the auction: click to search the item.", 0.5, 1, 0.5)
     end)
-    f.name:SetText(itemName(w[2]) .. (w[3] > 1 and (" ×" .. w[3]) or "") .. (row.mine and row.itemSrc == "craft" and (row.learnFirst and ("  |cff7fd17f(you craft it, learn the recipe first: " .. money(row.learnFirst) .. ")|r") or "  |cff7fd17f(you craft it)|r") or ""))
-    local writTxt = row.writ and ("writ ~" .. money(row.writ)) or (row.writ == false and "|cffff8c4dno writ on the auction|r" or "writ: not checked")
-    local itemTxt = row.item and ((row.itemSrc == "craft" and "craft ~" or "item ~") .. money(row.item * w[3])) or "item: no price"
-    f.sub:SetText(writTxt .. "  ·  " .. itemTxt .. (row.place and ("  ·  " .. row.place[2]) or ""))
-    f.rep:SetText(row.done and "|cff7fd17fdone today|r" or ("+" .. q[3] .. " rep"))
-    if row.net and row.net < 0 then f.per:SetText("|cff7fd17f+" .. money(-row.net) .. " profit|r") -- the coin pouch pays more than it costs
-    elseif not row.net and row.est and row.est < 0 then f.per:SetText("|cff7fd17f+" .. money(-row.est) .. " minus the writ|r")
-    else f.per:SetText(row.perRep and (money(math.max(0, row.perRep) * 100) .. " / 100 rep")
-        or row.estPerRep and ("~" .. money(math.max(0, row.estPerRep) * 100) .. " / 100 rep") or "") end
-    f:SetAlpha((row.done or row.pricey or row.writ == false) and 0.5 or 1)
+    f.name:SetText((item > 0 and itemName(item) or "?") .. (n > 1 and (" ×" .. n) or "") .. "  " .. ns.WritStateText(row))
+    local writTxt = row.writ and ("writ ~" .. money(row.writ)) or "writ: not checked"
+    local itemTxt = row.cost and ((row.costSrc == "craft" and "craft ~" or "item ~") .. money(row.cost * n)) or "item: no price"
+    f.sub:SetText(writTxt .. "  ·  " .. itemTxt .. (row.place and row.place[2] and ("  ·  " .. ns.ZoneName(row.place[2])) or ""))
+    f.rep:SetText(row.rep and ("+" .. row.rep .. " rep") or "rep ?")
+    f.per:SetText(row.est and ("~" .. money(row.est)) or "")
+    local canOrder = spell0 ~= nil and row.state ~= "done" and row.state ~= "ready"
+    f.mine:SetShown(canOrder); f.mine:SetText(row.order and "Undo order" or "Craft myself")
+    f.mine:SetScript("OnClick", function() ns.ToggleOrder(row.id) end)
+    f:SetAlpha((row.done or row.writ == nil) and 0.55 or 1)
     local atAH = AuctionHouseFrame and AuctionHouseFrame:IsShown()
     f:SetScript("OnClick", function()
-        if atAH then searchAH(w[2]) -- the item's name finds the item and its writ together (the author)
+        if atAH and item > 0 then searchAH(item) -- the item's name finds the item and its writ together (the author)
         elseif row.place and row.place[3] then pin(row.place[2], row.place[3], row.place[4], row.place[1])
-        elseif row.mine then selectRecipe(ns.WritMaker(w[2])) end
+        elseif spell0 then selectRecipe(spell0) end
     end)
     tip(f, function()
-        GameTooltip:AddLine(q[2])
+        GameTooltip:AddLine(ns.WritName(row))
+        GameTooltip:AddLine(ns.WritStateDetail(row), 1, 1, 1, true)
         GameTooltip:AddDoubleLine("Writ on the auction" .. (row.writSrc == "auctionator" and " (Auctionator)" or ""), row.writ and money(row.writ) or "—", 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddDoubleLine(row.itemSrc == "craft" and "Craft the item (materials)" or "Buy the item", row.item and money(row.item * w[3]) or "—", 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Coin pouch back (average)", money(row.pouch), 1, 1, 1, 1, 1, 1)
-        if row.net then GameTooltip:AddDoubleLine("Net cost", money(math.max(0, row.net)) .. (row.net < 0 and " (profit)" or ""), 1, 0.82, 0, 1, 0.82, 0)
-        elseif row.est then GameTooltip:AddDoubleLine(row.est < 0 and "You get back, before paying for the writ" or "You pay, before the writ's price", money(math.abs(row.est)), 1, 0.82, 0, 1, 0.82, 0) end
-        if row.pricey then GameTooltip:AddLine("Expensive: over 2g per 100 reputation. Skip it unless you need this exact order.", 1, 0.55, 0.3, true) end
-        GameTooltip:AddLine("+" .. q[3] .. " reputation. Each order once a day.", 1, 1, 1, true)
-        if row.place then GameTooltip:AddLine("Customer: " .. row.place[1] .. ", " .. row.place[2], 1, 1, 1, true) else GameTooltip:AddLine("Customer: named on the writ.", 0.8, 0.8, 0.8, true) end
-        GameTooltip:AddLine(atAH and "Click: search the item at the auction (its writ shows up too)." or (row.place and row.place[3]) and "Click: map pin at the customer." or row.mine and "Click: open the recipe in your profession window." or "At the auction: click to search the item and its writ.", 0.5, 1, 0.5, true)
+        GameTooltip:AddDoubleLine(row.costSrc == "craft" and "Craft the item (materials)" or "Buy the item", row.cost and money(row.cost * n) or "—", 1, 1, 1, 1, 1, 1)
+        if row.est then GameTooltip:AddDoubleLine("Writ + item", money(row.est), 1, 0.82, 0, 1, 0.82, 0) end
+        GameTooltip:AddDoubleLine("Reputation", row.rep and ("+" .. row.rep) or "? (known after your first hand-in)", 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Coin pouch", "?", 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddLine("Each order once a day.", 0.8, 0.8, 0.8, true)
+        if row.place then GameTooltip:AddLine("Customer: " .. row.place[1] .. ", " .. (row.place[2] and ns.ZoneName(row.place[2]) or "?"), 1, 1, 1, true)
+        else GameTooltip:AddLine("Customer: ? (open the writ once to learn where)", 0.8, 0.8, 0.8, true) end
+        if row.order then GameTooltip:AddLine("Ordered: its materials are in Purchases, under Orders (apart from the route).", 0.5, 1, 0.5, true) end
+        GameTooltip:AddLine(atAH and "Click: search the item at the auction (its writ shows up too)." or (row.place and row.place[3]) and "Click: map pin at the customer." or spell0 and "Click: open the recipe in your profession window." or "At the auction: click to search the item and its writ.", 0.5, 1, 0.5, true)
     end)
 end }
 
@@ -1540,7 +1596,7 @@ end, fill = function(f, d)
     local itemAH = w and w[2] > 0 and ns.ITEMS[w[2]] and ns.ITEMS[w[2]][3] or 0
     f.name:SetText(q[2] .. (d.mine and "  |cff7fd17f(your profession)|r" or (itemAH > 0 and ("  |cffa8977a(item on the auction ~" .. money(itemAH) .. ")|r") or "")))
     local zone = (q[6] ~= "" and q[6] ~= "Crafting") and q[6] or "anywhere"
-    local place = w and (w[4] or (w[1] > 0 and have(w[1]) > 0 and writCustomer(w[1]))) or nil
+    local place = w and w[4] or nil
     local atAH = AuctionHouseFrame and AuctionHouseFrame:IsShown()
     if w and w[2] > 0 and w[1] > 0 then
         local where = place and (place[1] .. ", " .. place[2]) or (w[1] > 0 and "customer named on the writ" or zone)
@@ -1595,7 +1651,7 @@ end, fill = function(f, d)
 end }
 
 -- ---------- fishing rows ----------
-local function openMap(uiMap) if uiMap then pcall(OpenWorldMap, uiMap) end end
+local function openMap(uiMap) if uiMap and not InCombatLockdown() then pcall(OpenWorldMap, uiMap) end end
 local function fishList(list, n) -- "icon Name 30%   icon Name 20%"
     local parts = {}
     for k = 1, math.min(#list, n * 2), 2 do
@@ -1787,6 +1843,10 @@ local function nearestTrainers(line, skill, n, spell, rankCap)
         local ha, hb = a[3] == here, b[3] == here
         if ha ~= hb then return ha end
         if has(a) ~= has(b) then return has(a) end -- seen teaching it beats unseen
+        -- a capital of yours (one zeppelin) beats a far zone on your continent (T5: Expert Tailoring from Orgrimmar sent
+        -- to Winterspring, Josef Gregorian in Undercity teaches it)
+        local pa, pb = ns.CAPITALS[side] and ns.CAPITALS[side][a[3]] or false, ns.CAPITALS[side] and ns.CAPITALS[side][b[3]] or false
+        if pa ~= pb then return pa end
         local ca, cb = zoneCont[a[3]] == cont, zoneCont[b[3]] == cont
         if ca ~= cb then return ca end
         if a[2] ~= b[2] then return a[2] < b[2] end -- the lowest tier that covers it: the one who teaches the basics
@@ -1820,6 +1880,9 @@ function ns.RecipeWhere(spell)
         local p = npc and ns.NPC_PLACES[npc]
         if AuctionHouseFrame and AuctionHouseFrame:IsShown() then act = function() searchAH(r[9]) end
         elseif p and p[3] then act = function() pin(p[2], p[3], p[4], p[1]) end end
+    elseif r[8] == "?" then
+        local said = ns.CollectedSource and ns.CollectedSource(spell) -- the game's own text, from your profession window (0.3)
+        lines[1] = said and string.format(ns.Tr("Where from (the game says): %s"), said) or "Source being clarified: it fills in when you open your profession window."
     else
         lines[1] = "You know it from the start."
     end
@@ -1846,7 +1909,8 @@ local function routeItems()
     local skill, known = ns.state.skill, CraftPathCharDB.known
     if #plan.steps == 0 then
         out[#out + 1] = routeSwitch
-        out[#out + 1] = { kind = "empty", text = #plan.total.gaps > 0 and "No recipe you can get covers this range at today's prices." or "Nothing to do: you're at the target already." }
+        out[#out + 1] = { kind = "empty", text = #plan.total.gaps > 0 and "No recipe you can get covers this range at today's prices."
+            or (ns.Mastered and ns.Mastered()) and "Mastered — see cooldowns in the Quest tab." or "Nothing to do: you're at the target already." }
         return out
     end
     local done, firstDone, lastDone = 0, nil, nil
@@ -1883,7 +1947,14 @@ local function routeItems()
             if not nowShown then
                 nowShown = true
                 local r = ns.RECIPES[st.spell]
-                local first = known[st.spell] and "|cff7fd17fReady: you know this recipe.|r"
+                local subSp -- an in-between item made by a recipe you don't know yet: not "Ready" (the author's friend: Fine Leather Gloves)
+                for _, it in ipairs(ns.Shopping({ st }, plan.ctx)) do
+                    if it.source == "craft" and it.spell and not known[it.spell] and ns.RECIPES[it.spell][8] ~= "s" and have(it.id) < it.count and (not subSp or ns.RECIPES[it.spell][8] == "i") then subSp = it.spell end
+                end
+                local sr = subSp and ns.RECIPES[subSp]
+                local first = (known[st.spell] and sr) and ("|cffffd27a" .. ((sr[8] == "i" and have(sr[9]) > 0) and string.format(ns.Tr("First: learn %s from the recipe in your bags (right-click it)."), recipeName(subSp))
+                        or (string.format(ns.Tr("First, for %s: %s"), recipeName(subSp), whereRecipe(sr, subSp)) .. (sr[8] == "i" and ns.Tr(" → learn it") or ""))) .. "|r")
+                    or known[st.spell] and "|cff7fd17fReady: you know this recipe.|r"
                     or (r[8] == "i" and have(r[9]) > 0) and "|cffffd27aFirst: learn the recipe in your bags (right-click it).|r"
                     or ("First: " .. whereRecipe(r, st.spell))
                 local parts, regs = {}, r[10]
@@ -1906,55 +1977,40 @@ end
 
 local function writItems()
     local out = {}
-    local rows, sum = ns.WritBoard(ns.Ctx(), ns.WritMe())
+    local me = ns.WritMe()
+    local rows, sum = ns.WritBoard(ns.Ctx(), me)
+    if not rows[1] then return { { kind = "empty", text = "No Craftsman's Writ orders are known yet: this tab fills once order data is collected in game." } } end
     local atAH = AuctionHouseFrame and AuctionHouseFrame:IsShown()
     if not sum.checked then
         out[#out + 1] = { kind = "hint", text = atAH and "Press Check prices: it looks up every writ, the items they ask for and their materials, then ranks the orders." or "Open the Auction House and press Check prices: then this tab ranks today's orders by gold per reputation." }
     else
-        out[#out + 1] = { kind = "hint", text = string.format("Today: %d orders with a writ on the auction, +%d rep", sum.orders, sum.rep)
-            .. (sum.net > 0 and (", costing about " .. money(sum.net)) or (", and about " .. money(-sum.net) .. " profit")) .. string.format(". Each order once a day (%d done).", sum.done) }
+        out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Today: %d of %d writs on the auction · %d done today. Reputation and pouch: known after your own hand-ins."), sum.onAH, sum.total, sum.done) }
     end
-    -- orders that pay you: the coin pouch (average) is worth more than the writ and the item together
-    local paid, paidSum, maybe = 0, 0, 0
-    for _, row in ipairs(rows) do
-        if not row.done and row.net and row.net < 0 then paid = paid + 1; paidSum = paidSum - row.net
-        elseif not row.done and not row.net and row.est and row.est < 0 and row.writ ~= false then maybe = maybe + 1 end
-    end
-    if paid > 0 then out[#out + 1] = { kind = "hint", text = string.format("|cff7fd17f%d orders pay you back:|r about %s profit in total, plus their reputation (coin pouch on average; it varies).", paid, money(paidSum)) }
-    elseif maybe > 0 then out[#out + 1] = { kind = "hint", text = string.format("|cff7fd17f%d orders could pay you back|r if their writ is cheap: Check prices at the auction to know.", maybe) } end
     local sealed = {}
     for _, s in ipairs(ns.SEALED_WRITS) do
         local p = ns.WritOnAH(s[1])
         if p then sealed[#sealed + 1] = s[2]:gsub("^Sealed ", ""):gsub("'s Writ$", "") .. " ~" .. money(p) end
     end
     if #sealed > 0 then out[#out + 1] = { kind = "hint", text = "Sealed writs (a random order inside): " .. table.concat(sealed, "  ·  ") } end
-    -- sort: best value (gold per 100 rep), most reputation (then cheapest), cheapest in total; done / no writ / pricey keep sinking
     -- the orders you already hold: what's left to finish them today
     local mine = {}
-    for _, row in ipairs(rows) do if not row.done and have(row.w[1]) > 0 then mine[#mine + 1] = row end end
+    for _, row in ipairs(rows) do if not row.done and have(row.id) > 0 then mine[#mine + 1] = row end end
     if #mine > 0 then
         out[#out + 1] = { kind = "head", text = "Your orders  ·  to finish today" }
         for _, row in ipairs(mine) do out[#out + 1] = { kind = "writtodo", row = row } end
     end
-    local mode = rawget(P, "writSort") or "value"
-    out[#out + 1] = { kind = "toggle", value = mode, set = function(v) P.writSort = v; P.offset = 0; P.Render() end,
-        options = { { key = "value", label = "Best value", tip = "Gold per 100 reputation: writ + item - coin pouch, the cheapest way (buy the item or craft it)." },
-                    { key = "rep", label = "Most reputation", tip = "+200 orders first; within each, the cheapest." },
-                    { key = "cost", label = "Cheapest", tip = "The least gold in total for the order, whatever reputation it gives." } } }
-    if mode ~= "value" then
-        local function sink(r) return (r.done and 4 or 0) + (r.writ == false and 2 or 0) + (r.est == nil and 1 or 0) end
-        table.sort(rows, function(a, b)
-            local sa, sb = sink(a), sink(b)
-            if sa ~= sb then return sa < sb end
-            if mode == "rep" and a.rep ~= b.rep then return a.rep > b.rep end
-            local ca, cb = a.est or math.huge, b.est or math.huge
-            if ca ~= cb then return ca < cb end
-            return a.quest[1] < b.quest[1]
-        end)
+    ns.WritRunRows(out, rows) -- the turn-in run (route v2 step 19, Writs.lua)
+    -- one section per profession: yours open, the others folded (click the head)
+    CraftPathDB.writsOpen = CraftPathDB.writsOpen or {}
+    for _, g in ipairs(ns.WritGroups(rows, me)) do
+        local open = CraftPathDB.writsOpen[g.key]
+        if open == nil then open = g.mine end
+        local name = g.key > 0 and ns.Tr(ns.LINE_NAMES[g.key] or "?") or ns.Tr("Item not known yet")
+        out[#out + 1] = { kind = "head", open = open, text = name .. "  ·  " .. string.format(ns.Tr(g.mine and "%d orders, %d you can do now" or "%d orders, buy the item"), #g.rows, g.craft),
+            onClick = function() CraftPathDB.writsOpen[g.key] = not open; P.Render() end }
+        if open then for _, row in ipairs(g.rows) do out[#out + 1] = { kind = "writ", row = row } end end
     end
-    local heads = { value = "gold per 100 reputation", rep = "most reputation first", cost = "cheapest first" }
-    out[#out + 1] = { kind = "head", text = (sum.checked and "Orders" or "Orders, writ prices not checked yet") .. "  ·  " .. heads[mode] }
-    for _, row in ipairs(rows) do out[#out + 1] = { kind = "writ", row = row } end
+    ns.CrateRows(out)
     return out
 end
 
@@ -1962,6 +2018,8 @@ local function shopItems()
     local plan, out = ns.plan, {}
     out[#out + 1] = { kind = "toggle", value = P.shopScope, set = function(v) P.shopScope = v; P.offset = 0; P.Render() end,
                       options = { { key = "next", label = "This stage" }, { key = "all", label = "Whole route" } } }
+    if ns.TaskShopRows then ns.TaskShopRows(out, sendToAuctionator) end -- your tasks' and the earn plan's materials, with their caps (Profit.lua)
+    ns.OrderShopRows(out) -- "craft it myself" writ orders, apart from the route (Writs.lua)
     local steps = plan.steps
     if P.shopScope == "next" then -- the quest's stage: everything until your next trainer visit, bought in one go (the author: portions)
         local q = ns.BuildQuest()
@@ -2007,7 +2065,7 @@ local function shopItems()
     for _, it in ipairs(list) do
         if it.source == "ah" or it.source == "snapshot" or it.source == "external" then
             local s = CraftPathDB.scanned[it.id]
-            local src = (it.source == "ah" and s) and ("checked " .. ago(s[2])) or it.source == "external" and (ns.ExternalSource() or "addon") or "market snapshot"
+            local src = (it.source == "ah" and s) and ("checked " .. ago(s[2])) or it.source == "external" and (ns.ExternalSource() or "addon") or "estimate (4x vendor price)"
             ahRows[#ahRows + 1] = { kind = "shop", id = it.id, count = it.count, min = it.min, price = it.price, ah = true, stage = stageNeed and (stageNeed[it.id] or 0),
                 source = "Auction price " .. money(it.price) .. " each, " .. src .. ".",
                 sub = function(got, left) return string.format("~%s each%s%s", money(it.price), it.source ~= "snapshot" and (" · " .. src) or "", left > 0 and got > 0 and (" · buy " .. left) or "") end }
@@ -2145,7 +2203,14 @@ local function sourceLines(e, plan, dropFirst)
     if e.kind == "vendor" and #e.vendors > 0 then lines[#lines + 1] = "Limited vendors sell a few at a time and restock slowly." end
     if e.favor then parts[#parts + 1] = e.favor .. " Merchant's Favor"; lines[#lines + 1] = "Also costs " .. e.favor .. " Merchant's Favor." end
     local how = table.concat(parts, " · ")
-    if e.unavailable then
+    local said = e.unclear and ns.CollectedSource and ns.CollectedSource(e.spell)
+    if said then
+        how = "|cff999999" .. said .. "|r"
+        lines[#lines + 1] = string.format(ns.Tr("Where from (the game says): %s"), said)
+    elseif e.unclear then
+        how = "|cff999999Source being clarified|r"
+        lines[#lines + 1] = "Source being clarified: it fills in when you open your profession window."
+    elseif e.unavailable then
         how = "|cff999999No known source in Forever yet (maybe not in the game yet)|r"
         lines[#lines + 1] = "The game files have it, but no vendor, drop, quest or auction sale is known."
     end
@@ -2161,7 +2226,7 @@ local function rareItems()
         local q = searchText
         local keep = not e.otherSide and (not e.rep or q ~= "")
         if q ~= "" then keep = keep and recipeName(e.spell):lower():find(q, 1, true) ~= nil end
-        if P.rareFilter == "useful" and q == "" then keep = keep and not e.known and not e.unavailable and e.skill <= skill + 25 and e.skill >= skill - 10
+        if P.rareFilter == "useful" and q == "" then keep = keep and not e.known and not e.unavailable and not e.unclear and e.skill <= skill + 25 and e.skill >= skill - 10
         elseif P.rareFilter == "drop" then keep = keep and (e.drops or e.world) and not e.unavailable end
         if keep then
             n = n + 1
@@ -2224,7 +2289,7 @@ local function stageSteps(f)
     for _, st in ipairs(f.steps) do add(string.format(ns.Tr("craft %s until skill %d"), recipeName(st.spell), st.to)) end
     return table.concat(lines, "\n")
 end
--- the journey card (the author): what leveling really cost from the skill Craftify first saw, and against the guide
+-- the journey card (the author): what leveling really cost from the skill Craftify first saw, and against the plain plan
 local function journeyText(line)
     local j = ns.Journey and ns.Journey(line)
     if not j then return nil end
@@ -2236,10 +2301,10 @@ local function journeyText(line)
     end
     local days = math.max(1, math.floor((j.done - j.t) / 86400 + 0.5))
     local txt = string.format(ns.Tr("Done: from skill %d to 300 in %d days. Spent %s (%s)."), j.from, days, money(spent), parts)
-    if j.guide and j.guide > 0 then
-        local d = j.guide - spent
-        txt = txt .. " " .. string.format(ns.Tr("A reference route for the same range: ~%s at today's prices."), money(j.guide))
-            .. " " .. (d >= 0 and string.format(ns.Tr("You saved ~%s."), money(d)) or string.format(ns.Tr("That's ~%s more than the guide."), money(-d)))
+    if j.plain and j.plain > 0 then
+        local d = j.plain - spent
+        txt = txt .. " " .. string.format(ns.Tr("A plain plan for the same range: ~%s at today's prices."), money(j.plain))
+            .. " " .. (d >= 0 and string.format(ns.Tr("You saved ~%s."), money(d)) or string.format(ns.Tr("That's ~%s more than the plain plan."), money(-d)))
     end
     local lt = ns.LedgerText and ns.LedgerText(line)
     return txt .. (lt and ("\n" .. lt) or "")
@@ -2247,6 +2312,8 @@ end
 ns.JourneyText = journeyText -- the offline test
 local function questItems()
     local out = {}
+    if ns.TaskRows then ns.TaskRows(out) end -- your own tasks first, leveling or mastered (Profit.lua)
+    if ns.WritQuestRows then ns.WritQuestRows(out) end -- each held writ as its own quest (route v2 step 19, Writs.lua)
     local jdone = ns.plan and ns.Journey and ns.Journey(ns.plan.line)
     if jdone and jdone.done then -- the finish line: the real bill first (the author)
         out[#out + 1] = { kind = "head", text = "Your leveling, the real bill" }
@@ -2264,6 +2331,8 @@ local function questItems()
     end
     if not q then
         local gap = ns.plan and ns.plan.total.gaps[1] and ns.plan.total.gaps[1] <= ns.plan.from
+        local m = not gap and ns.Mastered and ns.Mastered() -- the target reached: the cooldowns are the page (Cooldowns.lua)
+        if m then ns.MasteredRows(out, m); return out end
         out[#out + 1] = { kind = "empty", text = gap and "No usable recipe from your skill at today's prices: see Leveling (try \"Any recipe\" or Rare recipes)."
             or "Nothing to do: the route is done." }
         return out
@@ -2286,10 +2355,21 @@ local function questItems()
         if #names < 2 and nm ~= names[#names] then names[#names + 1] = nm end
     end
     out[#out + 1] = { kind = "hint", h = 72, text = (names[1] and ("|cffffffff" .. table.concat(names, " + ") .. "|r\n") or "")
+        .. (q.stageN and ("|cffffd100" .. string.format(ns.Tr("Stage %d"), q.stageN) .. "|r  ·  ") or "") -- S17: numbers fixed at the breakpoint
         .. string.format(ns.Tr("|cffffd100Quest: skill %d – %d|r  ·  %d of %d done. Top to bottom: this city first, then crafting."),
         math.max(1, q.from), q.to, q.total - q.open, q.total)
         .. "\n" .. string.format(ns.Tr("Reward: +%d skill. Gold to spend ~%s"), skills, money(q.estimate))
         .. ((q.ownedValue or 0) > 0 and string.format(ns.Tr(" (already yours: %s)"), money(q.ownedValue)) or "") }
+    if ns.Paused() then -- U6
+        out[#out + 1] = { kind = "hint", text = "|cffffd100" .. ns.Tr("Paused: no arrow, messages or new commitments.") .. "|r  |cff9fd0ff" .. ns.Tr("Click: resume.") .. "|r",
+            onClick = function() ns.SetPaused(false) end }
+    end
+    local pu = CraftPathCharDB.purse -- U12: why the first plan chose Balanced (until you pick a mode yourself)
+    if type(pu) == "table" and pu.mode == "balanced" and pu.line == q.line and not CraftPathDB.modeChosen and CraftPathDB.routeMode == "balanced" then
+        out[#out + 1] = { kind = "hint", text = "|cffa8977a" .. string.format(ns.Tr("Balanced: your gold covers about %d%% of the fast route"), pu.pct or 0) .. "|r" }
+    end
+    local hs = ns.HintSlot and ns.HintSlot(q) -- route v2 U8: one optional hint at a time (Quest.lua)
+    if hs then out[#out + 1] = { kind = "hint", text = "|cff9fd0ff" .. hs.text .. "|r", hintKey = hs.key } end
     local fixed, fixedFrom = nil, nil
     if ns.CommitLeft then fixed, fixedFrom = ns.CommitLeft() end
     if fixed then -- why the list doesn't change while you buy and craft (Core.lua: per stage, no time limit)
@@ -2316,10 +2396,31 @@ local function questItems()
     if q.rankTrip then -- at the cap, the rank's trainer elsewhere (the author, Alchemy 225 in Undercity): shop here, then the trip
         out[#out + 1] = { kind = "hint", text = "|cffffd100" .. string.format(ns.Tr("First buy everything here, then travel to %s (%s) to learn %s and craft there"),
             q.rankTrip.npc.name or "?", at(q.rankTrip.npc), ns.Tr(ns.RANK_NAME[q.rankTrip.cap] or "next")) .. "|r" }
+    elseif q.trip then -- errands in a far zone (T5): shop here, one trip through the zones, craft there, come back
+        local zs = {}
+        for i, z in ipairs(q.trip.zones) do zs[i] = ns.ZoneName(z) end
+        out[#out + 1] = { kind = "hint", text = "|cffffd100" .. string.format(ns.Tr("First buy everything here, then one trip: %s. Learn and craft there, then back to %s"),
+            table.concat(zs, " > "), ns.ZoneName(q.trip.back)) .. "|r" .. (q.trip.sec and (" · " .. ns.TripCard(q.trip)) or "") }
     end
     if (q.fastExtra or 0) >= 100 then -- Fast mode: what the speed costs against Budget (Quest.lua)
         out[#out + 1] = { kind = "hint", text = "|cffa8977a" .. string.format(ns.Tr("Fast: ~+%s vs Budget for this stage"), money(q.fastExtra)) .. "|r" }
     end
+    local doneAt = 0 -- (U1: the Done fold goes here, between the card and the work, filled after the loop)
+    local rec = type(CraftPathCharDB.quest) == "table" and CraftPathCharDB.quest[q.line]
+    local stamps = type(rec) == "table" and type(rec.doneAt) == "table" and rec.doneAt or {}
+    local folded, grace, now = {}, false, time()
+    for i, o in ipairs(q.objectives) do -- done rows past the 8 s grace leave their place for the fold (U1); sales and keeps never
+        local t = o.done and not o.keep and o.kind ~= "sell" and o.kind ~= "collect" and stamps[ns.QuestKey(o)]
+        if t and (t == 0 or now - t >= ns.DONE_GRACE) then folded[#folded + 1] = { o = o, t = t, i = i } elseif t then grace = true end
+    end
+    if grace and not rawget(P, "graceTimer") and C_Timer and C_Timer.After then -- a row in its grace: one redraw when it ends
+        P.graceTimer = true
+        C_Timer.After(ns.DONE_GRACE + 0.1, function() P.graceTimer = nil; if P:IsShown() and P.tab == "quest" then P.Render() end end)
+    end
+    local isFolded = {}
+    for _, d in ipairs(folded) do isFolded[d.o] = true end
+    doneAt = #out + 1
+    local cap, nMain, moreAt, hidden = ns.ROW_MAX - math.min(3, #folded), 0, nil, 0 -- U11: <= 12 visible rows (optional sections folded)
     out[#out + 1] = { kind = "head", text = "Objectives", button = CraftPathCharDB.track and "Untrack" or "Track", buttonW = 80,
         onButton = function() CraftPathCharDB.track = not CraftPathCharDB.track; P.Render(); if ns.TrackerUpdate then ns.TrackerUpdate() end end,
         tipTitle = "Track", tipText = "Track: the quest's open objectives in a small list on your screen, like the game's quest tracker." }
@@ -2344,14 +2445,31 @@ local function questItems()
                 tipText = "Leveling your character too? Keep these when they drop and put them in the bank: the next stages use them. Monsters that drop them carry a bag icon. Buy the rest later if you're short." }
         end
         local g = groups[o]
-        if g and not headed[g] then
+        local show = not isFolded[o] and not ((o.kind == "ah" or o.kind == "vendor") and o.done and waiting[o.id]) and (o.kind ~= "sell" or sellOpen)
+        if show and o.kind ~= "sell" and not o.keep then
+            nMain = nMain + 1
+            if nMain > cap and not rawget(P, "rowsAll") then show, hidden, moreAt = false, hidden + 1, moreAt or #out + 1 end
+        end
+        if g and not headed[g] and show then
             headed[g] = true
             out[#out + 1] = { kind = "head", text = string.format(ns.Tr("At %s (%s): learn %d"), g.npc.name, at(g.npc), #g) }
         end
-        local plain = questText(o, g ~= nil):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-        if not ((o.kind == "ah" or o.kind == "vendor") and o.done and waiting[o.id]) and (o.kind ~= "sell" or sellOpen) then
-            out[#out + 1] = { kind = "qobj", o = o, short = g ~= nil, h = #plain > 62 and 40 or nil }
+        if show then
+            local plain = ns.Budget(questText(o, g ~= nil)):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            out[#out + 1] = { kind = "qobj", o = o, short = g ~= nil, h = ns.PlainLen(plain) > 62 and 40 or nil }
         end
+    end
+    if hidden > 0 or (rawget(P, "rowsAll") and nMain > cap) then -- U11: the rest of the work behind one row
+        table.insert(out, moreAt or #out + 1, { kind = "head", text = rawget(P, "rowsAll") and string.format(ns.Tr("All %d rows"), nMain) or string.format(ns.Tr("%d more rows"), hidden),
+            button = rawget(P, "rowsAll") and "Hide" or "Show all", buttonW = 80, onButton = function() P.rowsAll = not rawget(P, "rowsAll"); P.Render() end })
+    end
+    if folded[1] then -- U1: "Done (N)": the last 3, "+K earlier", Show all
+        table.sort(folded, function(a, b) if a.t ~= b.t then return a.t > b.t end return a.i < b.i end)
+        local n, rows = #folded, {}
+        rows[1] = { kind = "head", text = string.format(ns.Tr("Done (%d)"), n) .. ((n > 3 and not rawget(P, "doneAll")) and ("  ·  " .. string.format(ns.Tr("+%d earlier"), n - 3)) or ""),
+            button = n > 3 and (rawget(P, "doneAll") and "Hide" or "Show all") or nil, buttonW = 80, onButton = function() P.doneAll = not rawget(P, "doneAll"); P.Render() end }
+        for k, d in ipairs(folded) do if k <= 3 or rawget(P, "doneAll") then rows[#rows + 1] = { kind = "qobj", o = d.o, had = d.t == 0 } end end
+        for k = #rows, 1, -1 do table.insert(out, doneAt, rows[k]) end
     end
     if kept[1] then -- held for later steps: folded, no "sell"; short of bag room it says what holds the slots
         local slots, from = 0, math.huge
@@ -2430,6 +2548,7 @@ local function questItems()
     end
     return out
 end
+ns.QuestItems = questItems -- the offline test (U11 text budget)
 -- the Profit page: prices' age + the best pick on top, then ready / learn-to-earn / old-price sections
 function ns.ProfitToAuctionator(p) -- the idea's materials for "make N" into Auctionator's Shopping list
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
@@ -2457,7 +2576,9 @@ local function profitItems()
     for _, p in ipairs(ideas) do if not p.stale and not p.learn then fresh[#fresh + 1] = p end end
     local best = fresh[1]
     local top = string.format(ns.Tr("|cffffd100Profit · %s|r  ·  prices: %s"), ns.Tr(ns.LINE_NAMES[line] or ""), age and ago(age) or ns.Tr("none checked yet"))
-    if best then
+    local arbTop = ns.ProfitArbHeader and ns.ProfitArbHeader(line, ns.state.skill or 1, best) -- buy on the AH, sell to a vendor (Profit.lua)
+    if arbTop then top = top .. "\n" .. arbTop
+    elseif best then
         top = top .. "\n" .. (best.daily and string.format(ns.Tr("Best now: %s, make %d, +%s a craft, ~%s a day (%s)."), recipeName(best.spell), best.make, money(best.each), money(best.daily),
             ns.Tr("at the auction")) or string.format(ns.Tr("Best now: %s, make %d, +%s a craft, ~%s an hour (%s)."), recipeName(best.spell), best.make, money(best.each), money(best.perHour),
             ns.Tr("to a vendor")))
@@ -2480,6 +2601,7 @@ local function profitItems()
             end
         end
     end
+    if ns.ArbitrageRows then ns.ArbitrageRows(out, line, ns.state.skill or 1) end
     if #ideas == 0 then out[#out + 1] = { kind = "empty", text = "No profitable crafts at today's prices for this profession." } end
     return out
 end
@@ -2602,15 +2724,14 @@ local function costItems()
         end
     end
     if totalRow then out[#out + 1] = totalRow end
-    local gd = plan.costs.guide
+    local gd = plan.costs.plain
     local mine = totalRow and totalRow.net
-    if gd and mine then -- the same 1-300 by the reference route, priced today the same way
+    if gd and mine then -- the same 1-300 by the plain plan (no Craftify), priced today the same way
         local diff = gd.net - mine
-        out[#out + 1] = { kind = "hint", text = "|cff7fd17f" .. ns.Tr("Compared with the guide") .. ":|r "
-            .. string.format(ns.Tr("1-300 by a reference route at today's prices: ~%s. Craftify: ~%s."), money(math.max(0, gd.net)), money(math.max(0, mine)))
+        out[#out + 1] = { kind = "hint", text = "|cff7fd17f" .. ns.Tr("Compared with a plain plan") .. ":|r "
+            .. string.format(ns.Tr("1-300 by a plain plan at today's prices (the newest trainer recipe each time, every material bought): ~%s. Craftify: ~%s."), money(math.max(0, gd.net)), money(math.max(0, mine)))
             .. (diff > 0 and string.format(ns.Tr(" You save %s."), money(diff)) or "")
-            .. (gd.rod and string.format(ns.Tr(" Not counted: the guide's %s for its last point (~%s), a tool the top enchants need later."), itemName(gd.rod), money(gd.rodCost or 0)) or "")
-            .. (gd.unknown > 0 and string.format(ns.Tr(" %d points of the guide can't be priced (quest or reputation recipes)."), gd.unknown) or "") }
+            .. (gd.unknown > 0 and string.format(ns.Tr(" %d points of the plain plan can't be priced."), gd.unknown) or "") }
     end
     if plan.line == 333 then -- what disenchanting saves, range by range (the author: "count disenchanting in the costs too")
         local parts = {}
@@ -2821,9 +2942,8 @@ function renderNow()
         elseif CraftPathDB.auctionatorAt and (not plan.priceAge or CraftPathDB.auctionatorAt >= plan.priceAge - 5) then P.price:SetText("Prices: Auctionator's scan, " .. ago(CraftPathDB.auctionatorAt))
         elseif plan.priceAge then P.price:SetText("Prices: your auction check, " .. ago(plan.priceAge))
         elseif ns.ExternalSource() then P.price:SetText("Prices: " .. ns.ExternalSource() .. ". For today's, run Auctionator's Scan auction house: Craftify picks them up by itself.")
-        else
-            local old = ns.SNAPSHOT_TIME and time() - ns.SNAPSHOT_TIME > 7 * 86400
-            P.price:SetText((old and "|cffff8c4d" or "") .. "Prices: " .. (ns.Faction() == "A" and "Horde market snapshot (no Alliance one yet), " or "market snapshot, ") .. (ns.SNAPSHOT_TIME and ago(ns.SNAPSHOT_TIME) or "bundled") .. ". " .. ((AuctionHouseFrame and AuctionHouseFrame:IsShown()) and "Press Check prices." or "Check today's at the Auction House.")) end
+        else -- cold start (0.4): no auction price bundled, estimates until the first scan
+            P.price:SetText("|cffff8c4dPrices: estimated at 4x the vendor price until your first scan. " .. ((AuctionHouseFrame and AuctionHouseFrame:IsShown()) and "Press Check prices." or "Check today's at the Auction House.")) end
         local atAH = AuctionHouseFrame and AuctionHouseFrame:IsShown()
         P.check:SetShown(atAH and true or false); P.check:SetEnabled(not scan.running)
         local build = ({ profit = profitItems, quest = questItems, route = routeItems, shop = shopItems, rep = repItems,
@@ -2906,7 +3026,7 @@ function layoutRows(items)
         local ok, err = pcall(K.fill, f, d)
         if not ok then ns.LogError("ui", err) end
         f.hl:SetShown(rawget(f, "innerClick") ~= nil)
-        P.lastRows[#P.lastRows + 1] = { kind = d.kind, frame = f }
+        P.lastRows[#P.lastRows + 1] = { kind = d.kind, frame = f, d = d }
         y, shown = y + h + 3, shown + 1
     end
     for _, pool in pairs(pools) do for i = pool.used + 1, pool.was or 0 do pool[i]:Hide() end end
@@ -2934,15 +3054,16 @@ local function dockTo(frame, mode, tab)
     -- not enough room right of the window: shrink a little (the screen edge would push it back over the side tabs)
     local screenR, hostR = safe(UIParent.GetRight, UIParent), safe(frame.GetRight, frame)
     local room = type(screenR) == "number" and type(hostR) == "number" and screenR - hostR - (at and at[1] or 40) or W
-    local fit = (room > 0 and room < W) and math.max(0.8, room / W) or 1
-    P:SetScale(fit)
+    local u = ns.UserScale("panel") -- the player's zoom (corner grip) counts in the room it needs
+    local fit = (room > 0 and room < W * u) and math.max(0.8, room / (W * u)) or 1
+    P.baseScale = fit; P:SetScale(fit * u)
     if tab then P.tab = tab; P.offset = 0 end
     P:Show(); P.Render()
 end
 
 function ns.ShowAlone(keepFishing)
     if not P:IsShown() then panelSound(true) end -- opened by you (/craftpath, the addon drawer)
-    P.mode = "alone"; P:SetScale(1)
+    P.mode = "alone"; P.baseScale = 1; P:SetScale(ns.UserScale("panel"))
     local at = CraftPathDB.dock and CraftPathDB.dock.alone
     P:ClearAllPoints(); P:SetPoint("CENTER", UIParent, "CENTER", at and at[1] or 200, at and at[2] or 0); P:SetHeight(600)
     if not keepFishing then P.overview, P.picked = true, false end -- /craftpath opens "Every profession"; a click picks one
@@ -3079,8 +3200,12 @@ end)
 QT.title = fs(QT, "GameFontNormal"); QT.title:SetPoint("TOPLEFT", 0, 0); QT.title:SetWidth(280); QT.title:SetJustifyH("LEFT")
 QT.body = fs(QT, "GameFontHighlightSmall"); QT.body:SetPoint("TOPLEFT", QT.title, "BOTTOMLEFT", 6, -4); QT.body:SetWidth(274)
 QT.body:SetJustifyH("LEFT"); QT.body:SetWordWrap(true); QT.body:SetSpacing(3)
-QT:SetScript("OnClick", function() P.tab = "quest"; P.overview, P.picked = false, true; ns.ShowAlone(true) end)
-tip(QT, function() GameTooltip:AddLine("Craftify"); GameTooltip:AddLine("Click: open the quest. Drag: move it.", 1, 1, 1) end)
+QT:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+QT:SetScript("OnClick", function(_, button)
+    if button == "RightButton" then ns.SetPaused(not ns.Paused()); return end -- U6: pause / resume
+    P.tab = "quest"; P.overview, P.picked = false, true; ns.ShowAlone(true)
+end)
+tip(QT, function() GameTooltip:AddLine("Craftify"); GameTooltip:AddLine("Click: open the quest. Right-click: pause or resume. Drag: move it.", 1, 1, 1) end)
 -- the title folds the list like the game's quest tracker (the author): click = collapse / expand, remembered
 QT.fold = CreateFrame("Button", nil, QT); QT.fold:SetPoint("TOPLEFT", QT.title, "TOPLEFT", 0, 2); QT.fold:SetPoint("BOTTOMRIGHT", QT.title, "BOTTOMRIGHT", 0, -2)
 QT.fold:RegisterForDrag("LeftButton")
@@ -3088,12 +3213,22 @@ QT.fold:SetScript("OnDragStart", function() if not InCombatLockdown() then QT:St
 QT.fold:SetScript("OnDragStop", function() QT:GetScript("OnDragStop")(QT) end)
 QT.fold:SetScript("OnClick", function() CraftPathDB.trackerCollapsed = not CraftPathDB.trackerCollapsed or nil; ns.TrackerUpdate() end)
 tip(QT.fold, function() GameTooltip:AddLine("Craftify"); GameTooltip:AddLine("Click: fold or unfold the list. Drag: move it.", 1, 1, 1) end)
+ns.AddScaleGrip(QT, "tracker", 0) -- Theme.lua: the corner shows on hover, drag it to zoom the tracker
 function ns.TrackerUpdate()
     local q = CraftPathCharDB and CraftPathCharDB.track and ns.plan and ns.BuildQuest()
+    -- the target reached (Alchemy 300/300): the tracker carries the cooldowns instead (Cooldowns.lua)
+    local m = (not q or q.open == 0) and CraftPathCharDB and CraftPathCharDB.track and ns.Mastered and ns.Mastered()
+    local lines = m and ns.MasteredTrackerLines(m) or {}
+    if m then
+        if not lines[1] then QT:Hide(); return end
+        QT.title:SetText((CraftPathDB.trackerCollapsed and "|cffa8977a[+]|r " or "|cffa8977a[-]|r ") .. string.format(ns.Tr("%s: mastered"), ns.Tr(ns.LINE_NAMES[m.line] or "Quest")))
+    else
     if not q or q.open == 0 then QT:Hide(); return end
     ns.QuestTrack(q)
-    QT.title:SetText((CraftPathDB.trackerCollapsed and "|cffa8977a[+]|r " or "|cffa8977a[-]|r ") .. string.format(ns.Tr("%s: skill %d – %d"), ns.Tr(ns.LINE_NAMES[q.line] or "Quest"), q.from, q.to))
-    local lines, groups, used = {}, ns.LearnGroups(q), {}
+    QT.title:SetText((CraftPathDB.trackerCollapsed and "|cffa8977a[+]|r " or "|cffa8977a[-]|r ") .. string.format(ns.Tr("%s: skill %d – %d"), ns.Tr(ns.LINE_NAMES[q.line] or "Quest"), q.from, q.to)
+        .. string.format(" · %d/%d", q.total - q.open, q.total) -- U7: like the game's "7/12"
+        .. (ns.Paused() and ("  |cffa8977a" .. ns.Tr("(paused)") .. "|r") or ""))
+    local groups, used = ns.LearnGroups(q), {}
     local function line(o) -- learning at one NPC: one line with all of it
         local g = groups[o]
         if g then used[g] = true; return string.format(ns.Tr("Learn at %s (%s): %s"), g.npc.name, at(g.npc), g.list) end
@@ -3102,11 +3237,13 @@ function ns.TrackerUpdate()
     end
     if q.nextObj then lines[1] = "|cffffd100" .. ns.Tr("Now: ") .. "|r" .. line(q.nextObj) end -- the one thing to do now, first and in gold
     for _, o in ipairs(q.objectives) do
-        if not o.done and not o.isNext and o.kind ~= "collect" and o.kind ~= "sell" and #lines < 6 and not (groups[o] and used[groups[o]]) then
+        if not o.done and not o.isNext and o.kind ~= "collect" and o.kind ~= "sell" and #lines < 5 and not (groups[o] and used[groups[o]]) then
             lines[#lines + 1] = "- " .. line(o)
         end
     end
     if q.open > #lines then lines[#lines + 1] = "|cffa8977a" .. string.format(ns.Tr("+%d more in the quest"), q.open - #lines) .. "|r" end
+    end
+    if ns.TaskTrackerLines then ns.TaskTrackerLines(lines) end -- your tasks on top (Profit.lua)
     QT.body:SetText(table.concat(lines, "\n")); QT.body:SetShown(not CraftPathDB.trackerCollapsed)
     QT:SetHeight(QT.title:GetStringHeight() + (CraftPathDB.trackerCollapsed and 0 or QT.body:GetStringHeight() + 8))
     QT:ClearAllPoints()
@@ -3171,7 +3308,8 @@ function ns.QuestFeedback(q)
         if not o.done and o.kind ~= "collect" and o.kind ~= "sell" then open[keyOf(o)] = o end
         got[keyOf(o) .. ":" .. tostring(o.need)] = o.got
     end
-    if lastOpen and lastOpen.line == q.line and CraftPathDB.questMsgs ~= false then
+    local paused = ns.Paused and ns.Paused() -- U6: live counts only, no centre messages or arrow
+    if lastOpen and lastOpen.line == q.line and CraftPathDB.questMsgs ~= false and not paused then
         local shown, now = 0, {}
         for _, o in ipairs(q.objectives) do
             local k = keyOf(o)
@@ -3199,7 +3337,8 @@ function ns.QuestFeedback(q)
         local g = ns.LearnGroups(q)[o]
         why = g and string.format(ns.Tr("Learn: %s"), g.list) or (o.kind == "vendor" and string.format(ns.Tr("Buy: %s"), itemName(o.id))) or plainText(o, true)
     end
-    pcall(ns.AutoTarget, o and o.npc, why)
+    if paused then pcall(ns.AutoTarget, nil)
+    elseif not (ns.TaskTarget and ns.TaskTarget()) then pcall(ns.AutoTarget, o and o.npc, why) end -- your task's NPC first (Profit.lua)
 end
 end
 ns.On(function() -- every re-plan (skill, bags, prices, learned recipes)
@@ -3506,6 +3645,7 @@ local function questBuys()
     end
     return want
 end
+ns.QuestBuys = questBuys -- the bulk-buy box's prefill (ProfOpen.lua)
 -- the merchant item's tooltip line: "Craftify: need 16  (for: Crude Scope)"; nil = not on the route
 -- the merchant item's id: GetMerchantItemID where the client has it, else from the item link (the author: no glow in game)
 function ns.MerchantItemID(index)
@@ -3635,7 +3775,12 @@ function ns.EnchantButtonUpdate()
         if pf.HookScript then pf:HookScript("OnHide", function() if not InCombatLockdown() and enchantBtn then enchantBtn:Hide() end end) end
     end
     if enchantBtn then
-        if on then enchantBtn:SetParent(pf); enchantBtn:ClearAllPoints(); enchantBtn:SetPoint("BOTTOMRIGHT", cb, "TOPRIGHT", 0, 4); enchantBtn:SetFrameLevel(cb:GetFrameLevel() + 2); enchantBtn:Show() -- above Create: never on top of Create All (the author)
+        -- above Create, never on top of Create All (the author). Placed by screen position on UIParent: a secure button parented or
+        -- anchored to the profession window makes that window protected, and Blizzard's own moves of it got blocked
+        local s, us, r, t = cb:GetEffectiveScale(), UIParent:GetEffectiveScale(), cb:GetRight(), cb:GetTop()
+        if on and type(r) == "number" and type(t) == "number" and us and us > 0 then
+            enchantBtn:ClearAllPoints(); enchantBtn:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMLEFT", r * s / us, t * s / us + 4)
+            enchantBtn:SetFrameStrata("DIALOG"); enchantBtn:Show()
         else enchantBtn:Hide() end
     end
 end
@@ -3646,7 +3791,7 @@ ns.UIOnEvent = (function(_, e, a1, a2)
     if e == "PLAYER_LOGIN" then
         if not CraftPathDB.welcomed then
             CraftPathDB.welcomed = true
-            print(ns.CHAT .. ns.Tr("open a profession window (or type /craftify) to see the cheapest way to level it at today's prices."))
+            if not (ns.GuideFresh and ns.GuideFresh()) then print(ns.CHAT .. ns.Tr("open a profession window (or type /craftify) to see the cheapest way to level it at today's prices.")) end -- a fresh install gets the guide instead (Onboarding.lua)
         end
         ns.RefreshLang() -- labels made before the saved language was known
         ns.ApplyTheme() -- the saved theme
@@ -3698,6 +3843,12 @@ SlashCmdList.CRAFTPATH = function(msg)
         return
     end
     if msg == "auctionator" then sendToAuctionator(); return end
+    if msg == "pause" or msg == "resume" then -- U6: per character
+        ns.SetPaused(msg == "pause")
+        print(ns.CHAT .. ns.Tr(msg == "pause" and "paused: no arrow, messages or new commitments. /craftify resume to go on." or "resumed."))
+        return
+    end
+    if msg:find("^since") then ns.TaskSince(msg:match("^since%s*(.*)")); return end -- the task audits' start time (Profit.lua)
     if msg == "dev log" then ns.LogSummary(); return end
     if msg == "workshop" or msg == "market" then if ns.ShowWorkshop then ns.ShowWorkshop() end; return end
     if msg == "dev log clear" then CraftPathDB.log = {}; print(ns.CHAT .. ns.Tr("log cleared.")); return end
@@ -3754,15 +3905,19 @@ function ns.FishTip(tt, id)
     for i = 1, math.min(3, #where) do parts[#parts + 1] = ns.FISH_ZONES[where[i][1]][1] .. string.format(" %.0f%%", where[i][2] / 10) end
     tt:AddLine(ns.Tr("Craftify fishing: ") .. table.concat(parts, ", "), 0.55, 0.8, 1, true)
 end
-local function itemTips(tt, id) ns.Try("tip route", ns.RouteTip, tt, id); ns.Try("tip fish", ns.FishTip, tt, id); if ns.DisenchantTip then ns.Try("tip de", ns.DisenchantTip, tt, id) end; if ns.SellTip then ns.Try("tip sell", ns.SellTip, tt, id) end end
+local function itemTips(tt, id, data)
+    if ns.Secret(id) then return end -- hidden item data (Forever instances): nothing to add
+    ns.Try("tip route", ns.RouteTip, tt, id); ns.Try("tip fish", ns.FishTip, tt, id); if ns.DisenchantTip then ns.Try("tip de", ns.DisenchantTip, tt, id) end; if ns.SellTip then ns.Try("tip sell", ns.SellTip, tt, id) end
+    if not ownTip then ns.Try("tip seen", ns.SeenTip, tt, data or { id = id }); ns.Try("tip crate", ns.CrateTip, tt, id) end -- writs and crates learned as you see them (Collect.lua, Writs.lua)
+end
 if TooltipDataProcessor and Enum and Enum.TooltipDataType then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
-        if tt == GameTooltip or tt == ItemRefTooltip then itemTips(tt, data and data.id) end
+        if tt == GameTooltip or tt == ItemRefTooltip then itemTips(tt, data and data.id, data) end
     end)
 else
     GameTooltip:HookScript("OnTooltipSetItem", function(tt)
         local ok, _, link = pcall(tt.GetItem, tt)
-        itemTips(tt, ok and link and tonumber(link:match("item:(%d+)")))
+        itemTips(tt, ok and type(link) == "string" and not ns.Secret(link) and tonumber(link:match("item:(%d+)")))
     end)
 end
 

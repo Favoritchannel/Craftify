@@ -5,7 +5,7 @@
 local _, ns = ...
 local P = ns.Panel
 local W, ROW_H, HEAD_H = 452, 16, 24
-local COLS = { 132, 70, 56, 56, 98 } -- table rows: label + 4 numbers
+local COLS = { 116, 64, 52, 52, 106 } -- table rows: label + 4 numbers; with 4 gaps of 3 they fit the 406 px body (the author: "Spent" ran under the scroll bar)
 local SILVER = { 0.80, 0.82, 0.86 }
 
 local function fs(parent, font, w)
@@ -97,20 +97,36 @@ function ns.ReportRender()
     local spent, sold, net = ns.LedgerOf(j)
     local sk = ns.Skill(line)
     local points = j and math.max(0, sk - (j.from or sk)) or (ct and ct.ups or 0)
+    -- route v2 step 27: this session (since the login or /reload); rates only from 3 points on, so early numbers don't swing
+    local s = ns.SessionOf and ns.SessionOf(line)
+    if s then
+        local rate, none = s.ups >= 3, ns.Tr("— (from 3 points)")
+        row("head", ns.Tr("This session"))
+        row("kv", { ns.Tr("Played"), dur(s.min * 60) })
+        row("kv", { ns.Tr("Time crafting"), dur(s.sec) })
+        row("kv", { ns.Tr("Crafts"), tostring(s.n) })
+        row("kv", { ns.Tr("Skill points"), tostring(s.ups) })
+        row("kv", { ns.Tr("Gold (net)"), s.net >= 0 and M(s.net) or ("+" .. M(-s.net)) })
+        row("kv", { ns.Tr("Minutes per skill point"), rate and string.format("%.1f", s.min / s.ups) or none })
+        row("kv", { ns.Tr("Gold per skill point"), rate and (s.net >= 0 and M(s.net / s.ups) or ("+" .. M(-s.net / s.ups))) or none })
+        row("kv", { ns.Tr("Crafts per skill point"), rate and string.format("%.1f", s.n / s.ups) or none })
+    end
     row("head", ns.Tr("This character"))
     if not ct and not j then row("kv", { ns.Tr("No crafts tracked yet.") }) end
     local sec, n = ct and ct.sec or 0, ct and ct.n or 0
     row("kv", { ns.Tr("Time crafting"), sec > 0 and string.format(ns.Tr("%s (%.1f crafts/min)"), dur(sec), n * 60 / sec) or dur(0) })
     row("kv", { ns.Tr("Crafts"), tostring(n) })
     row("kv", { ns.Tr("Skill points"), j and string.format(ns.Tr("%d (from %d to %d)"), points, j.from or sk, sk) or tostring(points) })
-    row("kv", { ns.Tr("Spent"), M(spent) })
+    -- no leveling journey (mastered at 300): its money is counted per task, not here (it read "Spent 0c" after a 20g run)
+    if not j then row("kv", { ns.Tr("After 300, money is counted per task (Plan / Fact).") }) end
+    if j then row("kv", { ns.Tr("Spent"), M(spent) }) end
     for _, k in ipairs({ { "ah", "Auction" }, { "vendor", "Vendors" }, { "trainer", "Trainers" }, { "recipe", "Recipes" }, { "deposit", "Deposits" } }) do
         if j and (j[k[1]] or 0) > 0 then row("kv", { "   " .. ns.Tr(k[2]), M(j[k[1]]) }) end
     end
-    row("kv", { ns.Tr("Sold"), M(sold) })
+    if j then row("kv", { ns.Tr("Sold"), M(sold) }) end
     if j and (j.soldVendor or 0) > 0 then row("kv", { "   " .. ns.Tr("Vendors"), M(j.soldVendor) }) end
     if j and (j.soldAH or 0) > 0 then row("kv", { "   " .. ns.Tr("Auction"), M(j.soldAH) }) end
-    row("kv", { ns.Tr("Net"), net >= 0 and M(net) or ("+" .. M(-net)) })
+    if j then row("kv", { ns.Tr("Net"), net >= 0 and M(net) or ("+" .. M(-net)) }) end
     if points > 0 then
         row("kv", { ns.Tr("Cost per skill point"), M(net / points) })
         if sec > 0 then row("kv", { ns.Tr("Time per skill point"), dur(sec / points) }) end

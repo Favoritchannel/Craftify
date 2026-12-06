@@ -11,8 +11,22 @@ local listeners = {}
 function ns.On(fn) listeners[#listeners + 1] = fn end
 function ns.Changed() for _, fn in ipairs(listeners) do pcall(fn) end end
 
--- call without letting an error escape; keeps every return value (GetProfessionInfo's 7th is the skill line)
-local function ret(ok, ...) if ok then return ... end end
+-- secret values (Forever, modern engine: unit names, chat text, cooldowns in combat or instances) can't be compared, indexed,
+-- used as table keys or in arithmetic. true when any argument is one (issecretvalue read each call: the offline test stubs it)
+function ns.Secret(...)
+    if not issecretvalue then return false end
+    for i = 1, select("#", ...) do if issecretvalue((select(i, ...))) then return true end end
+    return false
+end
+-- call without letting an error escape; keeps every return value (GetProfessionInfo's 7th is the skill line); a secret
+-- return comes back as nil, so every caller's "or fallback" covers it
+local function ret(ok, ...)
+    if not ok then return end
+    if not ns.Secret(...) then return ... end
+    local n, t = select("#", ...), { ... }
+    for i = 1, n do if issecretvalue(t[i]) then t[i] = nil end end
+    return unpack(t, 1, n)
+end
 local function safe(fn, ...) return ret(pcall(fn, ...)) end
 ns.safe = safe
 
@@ -97,7 +111,7 @@ ns.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and safe(C_AddOns.GetAddOnM
     or (GetAddOnMetadata and safe(GetAddOnMetadata, ADDON, "Version")) or "?"
 -- the leveling journey per profession (the author: "when I finish, how much did it really cost, and what did I save"):
 -- the skill CraftPath first saw, then real money out: auction buys (the gold that left your bags), vendor buys of route
--- materials and recipes, trainer fees. Sales back are not counted, so it's compared with the guide's spend, not its net.
+-- materials and recipes, trainer fees. Sales back are not counted, so it's compared with the plain plan's spend, not its net.
 function ns.Journey(line, create)
     CraftPathCharDB.journey = CraftPathCharDB.journey or {}
     local j = CraftPathCharDB.journey[line]
@@ -162,16 +176,17 @@ function ns.RecipeItemOf(id) -- the profession a recipe item teaches, if it is o
     end
     return recipeItemLine[id]
 end
--- start the journey the first time a profession is looked at; close it at 300 with the guide's price for the same range
+-- start the journey the first time a profession is looked at; close it at 300 with the plain plan's price for the same range
 function ns.JourneyCheck(line, skill, max)
     if not line or line == ns.FISHING then return end
     local j = ns.Journey(line, max ~= 0) -- an unlearned profession (max 0) gets no journey just for being looked at (QA 12-05)
     if j and not j.done and skill >= 300 then
         j.done = time()
-        j.guide, j.unknown = ns.GuideSpend(line, j.from, 300)
-        ns.Log({ k = "journey", line = line, from = j.from, spent = ns.JourneyTotal(j), guide = j.guide })
+        j.plain, j.unknown = ns.PlainSpend(line, j.from, 300)
+        ns.Log({ k = "journey", line = line, from = j.from, spent = ns.JourneyTotal(j), plain = j.plain })
         print(ns.CHAT .. string.format(ns.Tr("%s 300! From skill %d you spent %s."), ns.Tr(ns.LINE_NAMES[line]), j.from, ns.Money and ns.Money(ns.JourneyTotal(j)) or tostring(ns.JourneyTotal(j))))
     end
+    if j and j.done and j.plain == nil then j.plain, j.unknown = ns.PlainSpend(line, j.from, 300); j.guide = nil end -- 0.5: older journeys were measured against a guide
 end
 -- a profession you don't have (dropped, QA 12-05: Enchanting unlearned kept 16 "known" recipes and its journey "from 89"):
 -- forget that line's known recipes and an unfinished journey that started above 1 or never spent anything. Only when the game
@@ -187,18 +202,56 @@ function ns.Unlearned(line)
     if j and not j.done and (j.from > 1 or (ns.JourneyTotal and ns.JourneyTotal(j) or 0) == 0) then CraftPathCharDB.journey[line] = nil end
     return true
 end
--- the reference route's spend for from-to at today's prices (its steps clipped to the range)
-function ns.GuideSpend(line, from, to)
-    local gd = ns.GUIDES and ns.GUIDES[line]
-    if not gd then return nil end
-    local route = {}
-    for _, s in ipairs(gd.steps) do
-        local r = ns.RECIPES[s[3]]
-        local a, b = math.max(s[1], from), math.min(s[2], to)
-        if r and b > a and not (ns.ROD_ITEMS[r[2]] and s[2] - s[1] <= 1) then route[#route + 1] = { from = a, to = b, spell = s[3] } end
+-- the plain plan (0.5, our own baseline instead of a guide): what a player does without Craftify. At each skill the
+-- newest trainer or starting recipe, orange up to its yellow (else on into its green), switching as soon as a newer one
+-- is learnable; a vendor's pattern only where no trainer recipe gives points; every material bought.
+-- { { from, to, spell } }, it may stop short of 300 (the rest is "unknown")
+function ns.PlainSteps(line)
+    local trainer, vendor = {}, {}
+    for spell, r in pairs(ns.RECIPES) do
+        if r[1] == line and not r.cooldown and not ns.ROD_ITEMS[r[2]] and #r[10] > 0 then
+            if r[8] == "t" or r[8] == "s" then trainer[#trainer + 1] = spell
+            elseif r[8] == "i" and ns.VENDOR_MATS[r[9]] then vendor[#vendor + 1] = spell end
+        end
     end
+    table.sort(trainer); table.sort(vendor)
+    local function pick(list, s)
+        local best, br, nextLearn
+        for _, sp in ipairs(list) do
+            local r = ns.RECIPES[sp]
+            if r[4] > s then nextLearn = math.min(nextLearn or 300, r[4])
+            elseif s < r[7] then
+                local sure, bsure = r[5] > s, br and br[5] > s
+                if not br or (sure and not bsure) or (sure == bsure and r[4] > br[4]) then best, br = sp, r end
+            end
+        end
+        return best, br, nextLearn
+    end
+    local steps, s = {}, 1
+    while s < 300 do
+        local best, br, nextLearn = pick(trainer, s)
+        if not best then
+            local nl = nextLearn
+            best, br, nextLearn = pick(vendor, s)
+            nextLearn = math.min(nextLearn or 300, nl or 300)
+        end
+        if not best then break end
+        local e = math.min(br[5] > s and br[5] or br[7], nextLearn or 300, 300)
+        steps[#steps + 1] = { s, e, best }
+        s = e
+    end
+    return steps
+end
+-- the plain plan's spend for from-to at today's prices (its steps clipped to the range); points it can't cover are unknown
+function ns.PlainSpend(line, from, to)
+    local route, last = {}, from
+    for _, s in ipairs(ns.PlainSteps(line)) do
+        local a, b = math.max(s[1], from), math.min(s[2], to)
+        if b > a then route[#route + 1] = { from = a, to = b, spell = s[3] }; last = b end
+    end
+    if not route[1] then return nil end
     local m = ns.AddRanks(ns.RouteCost(line, route, ns.Ctx(true)), line, from <= 1 and 0 or from, to)
-    return m.cash, m.unknown
+    return m.cash, m.unknown + (to - last)
 end
 local lastPlan = {} -- per profession: steps signature and what was left to buy
 local function logPlan(plan, why)
@@ -294,6 +347,12 @@ local function readOpen()
             CraftPathDB.colorChecked[r[1]] = skill -- compared at this skill: an empty log then means "the data matches"
             local ours = skill < r[5] and 0 or skill < r[6] and 1 or skill < r[7] and 2 or 3
             if game ~= ours then CraftPathDB.colorLog = CraftPathDB.colorLog or {}; CraftPathDB.colorLog[id] = { skill, game, ours } end
+            ns.gameColour[id] = { skill, game } -- P1b: the live chance at this skill (Plan.lua ns.ObservedChance)
+            if game == 3 and ours < 3 then -- P2: grey here before the data's grey (the game's own colour first)
+                CraftPathCharDB.greyHere = type(CraftPathCharDB.greyHere) == "table" and CraftPathCharDB.greyHere or {}
+                local gh = CraftPathCharDB.greyHere
+                if not (type(gh[id]) == "table" and (gh[id].skill or 999) <= skill) then gh[id] = { skill = skill, at = time(), ups = 0, game = true } end
+            end
         end
     end
     if base and base.professionID and ns.LINE_NAMES[base.professionID] then line = base.professionID end
@@ -443,21 +502,56 @@ function ns.Ctx(fresh, sellMode)
     end
     local here, caps = ns.HereZone and ns.HereZone(), ns.CAPITALS[ns.Faction()]
     if caps and caps[here] then CraftPathCharDB.home = here end -- your home capital: the last one you stood in (Cooking trips, Plan.lua)
+    -- S9: stock an older commitment of another profession holds is not yours to plan with (that line keeps it; this one tops up)
+    local have = not fresh and ns.Owned or nil
+    local res = have and ns.state.line and ns.ReservedMap(ns.state.line)
+    if res and next(res) then local owned = have; have = function(id) return math.max(0, owned(id) - (res[id] or 0)) end end
     return ns.MakeCtx({ faction = ns.Faction(), home = CraftPathCharDB.home, here = here, scanned = CraftPathDB.scanned, now = time(), sellMode = sellMode or CraftPathDB.sellMode, spec = mySpecs(), farm = farm,
                         level = safe(UnitLevel, "player"), hearth = ns.HearthZone(),
                         known = not fresh and CraftPathCharDB.known or nil, repOk = ns.RepOk, external = external,
-                        have = not fresh and ns.Owned or nil,
+                        have = have,
                         makeMemo = not fresh and ns.makeMemo or nil, -- make-or-buy hysteresis (Plan.lua RecipeCost)
                         noRecipeItems = CraftPathDB.onlyNow })
 end
 
 -- the cost table doesn't depend on your skill or target: keep it until prices or the sell mode change
 local costCache = {}
-function ns.PricesChanged() costCache = {}; ns.pricesVersion = (ns.pricesVersion or 0) + 1 end
+-- route v2 K7: planVersion. Counters (never timestamps) in CraftPathDB.ver; a line's plan keeps the values it was made at
+-- (route[line].planV = {priceV, chanceV, graphV, writV}). priceV moves only on a finished price check, an Auctionator
+-- pull, a rule/setting change (all call PricesChanged) and a breakpoint; a single AH search or a purchase never moves it.
+function ns.Ver()
+    local v = CraftPathDB and type(CraftPathDB.ver) == "table" and CraftPathDB.ver or { price = 0, chance = 0, graph = 0, writ = 0 }
+    if CraftPathDB then CraftPathDB.ver = v end
+    return v
+end
+function ns.PlanV() local v = ns.Ver(); return { v.price, v.chance, v.graph, v.writ } end
+function ns.SameV(a, b) return type(a) == "table" and type(b) == "table" and a[1] == b[1] and a[2] == b[2] and a[3] == b[3] and a[4] == b[4] end
+-- K4 breakpoint: what waited is merged (chance factors; taxi and writ values once they are collected), every part moves
+function ns.Breakpoint()
+    local v = ns.Ver()
+    v.price, v.chance, v.graph, v.writ = v.price + 1, v.chance + 1, v.graph + 1, v.writ + 1
+    if ns.ChanceMerge then ns.ChanceMerge() end
+    if ns.GreyClear then ns.GreyClear() end -- P2: grey-here clears only here (2 points from that recipe)
+    if ns.TaxiFreeze then ns.TaxiFreeze() end -- K7: collected flight paths reach the planner only here
+    costCache = {}
+end
+function ns.PricesChanged() costCache = {}; ns.pricesVersion = (ns.pricesVersion or 0) + 1; local v = ns.Ver(); v.price = v.price + 1 end
+-- route v2 U6/PS1 Pause (per character): live counts only. No arrow, centre messages, announcements or new commitment;
+-- offers wait in ns.routeBanner (RouteChange.lua). A commitment you already have stays and keeps counting purchases.
+function ns.Paused() return type(CraftPathCharDB) == "table" and CraftPathCharDB.pause == true end
+function ns.SetPaused(on)
+    CraftPathCharDB.pause = on and true or nil
+    if on and ns.mapTarget and ns.mapTarget.auto then ns.mapTarget = nil end -- the quest's own arrow goes; a pin you set stays hidden (Nav.lua)
+    if ns.Log then ns.Log({ k = "pause", on = on and 1 or 0, line = ns.state and ns.state.line }) end
+    ns.questCache = nil
+    if ns.Changed then ns.Changed() end
+end
 
 -- commit to the route on screen up to upTo (default: the Shopping scope's end - this stage, or the target): the list
 -- you're buying from must not change under you when the purchase itself moves the prices (the author, Engineering 1/75)
-function ns.CommitRoute(upTo)
+-- more: the purchase was bigger than this stage's net need (S2): the scope runs to the next chapter as well
+function ns.CommitRoute(upTo, more)
+    if ns.Paused() then return end -- U6: paused = no new commitment (an existing one keeps its scope)
     local st, plan = ns.state, ns.plan
     local saved = st.line and CraftPathCharDB.route and CraftPathCharDB.route[st.line]
     if not (plan and saved and plan.line == st.line and saved.to == st.target) then return end
@@ -468,52 +562,149 @@ function ns.CommitRoute(upTo)
     -- the scope holds at least to the chapter's end (the author, Engineering 112: the stage ended, the route silently re-picked
     -- Silver Contact, then "learn Flying Tiger Goggles for 2 points" at 118)
     for _, cap in ipairs(ns.RANK_CAPS) do if cap > st.skill then upTo = math.max(upTo, cap); break end end
+    if more then for _, cap in ipairs(ns.RANK_CAPS) do if cap > upTo then upTo = cap; break end end end
     upTo = math.min(upTo, st.target)
     local c = ns.CommitLeft() and saved.committed
     if c and c["until"] >= upTo then return end -- already committed this far: shopping goes on
     if st.skill >= upTo then return end
-    c = { spells = {}, from = {}, to = {}, ["until"] = upTo, at = st.skill, t = time(), v = ns.COMMIT_V, own = plan.total and plan.total.own } -- own: crafted from stock (Plan.lua)
-    c.prices = {} -- what its reagents cost at commit time: a reagent at 2x later is a big shock (rule 9, RouteChange.lua)
+    local old = c
+    c = { ["until"] = upTo, at = st.skill, t = time(), v = ns.COMMIT_V, own = plan.total and plan.total.own } -- own: crafted from stock (Plan.lua)
+    -- v4 (S1): the live step list itself (the whole route on screen; the scope is `until`), so a /reload or relog refreshes
+    -- exactly these steps; plus what the later rules need frozen: unit prices (S7, rule 9 shocks), chance factors, the
+    -- bags at commit (S5/S9 own-stock cap), what was bought for it since (bought), the estimate (plan-vs-fact audit)
+    c.steps, c.total, c.planV = ns.StepsSave(plan.steps), ns.TotalSave(plan.total), ns.PlanV()
+    c.prices, c.chance, c.bags, c.bought = {}, {}, {}, old and old.bought or {}
     for _, s in ipairs(plan.steps) do -- own-stock steps too: once started they hold, a shortfall is a top-up
-        if s.from < upTo then
-            local n = #c.spells + 1; c.spells[n], c.from[n], c.to[n] = s.spell, s.from, s.to
-            local r = ns.RECIPES[s.spell]
-            for k = 1, #(r and r[10] or {}), 2 do c.prices[r[10][k]] = c.prices[r[10][k]] or (plan.ctx.buy(r[10][k])) end
+        local r = s.from < upTo and ns.RECIPES[s.spell]
+        if r then
+            c.chance[s.spell] = c.chance[s.spell] or ns.Chance(r, s.from)
+            for k = 1, #r[10], 2 do
+                local id = r[10][k]
+                c.prices[id] = c.prices[id] or (plan.ctx.buy(id))
+                c.bags[id] = c.bags[id] or (old and old.bags and old.bags[id]) or ns.Owned(id)
+            end
         end
     end
+    c.est = { gold = plan.money and plan.money.cash, crafts = plan.total and plan.total.crafts,
+              minutes = plan.total and plan.total.crafts and math.floor(plan.total.crafts * 2.4 / 60 + 0.5) }
+    ns.CommitIndex(c)
     saved.committed = c
     plan.commit = c -- stress F1: the plan on screen IS the commitment: the next recompute refreshes it, never re-picks
+end
+-- c.spells/from/to: the in-scope steps as an index for the older readers (NoteChange's lost-step check, Settings, UI)
+function ns.CommitIndex(c)
+    c.spells, c.from, c.to = {}, {}, {}
+    for _, s in ipairs(c.steps or {}) do
+        if s.from < (c["until"] or 0) then local n = #c.spells + 1; c.spells[n], c.from[n], c.to[n] = s.spell, s.from, s.to end
+    end
+end
+-- S1: the only writer of a commitment after it is made (forced span, Undo, an accepted offer, the v3 migration; later
+-- O1/O3/O4 latches). fn(c) edits c.steps; the index follows.
+function ns.CommitPatch(line, fn)
+    local sv = line and CraftPathCharDB.route and CraftPathCharDB.route[line]
+    local c = sv and sv.committed
+    if type(c) ~= "table" then return nil end
+    fn(c)
+    c.v = ns.COMMIT_V
+    ns.CommitIndex(c)
+    return c
 end
 
 -- the commitment holds for its scope (the author: per stage / purchased scope, no time or scan expiry): it ends when the skill
 -- reaches its end. Returns its end and start, or nil when there is none.
-ns.COMMIT_V = 3 -- a commitment from an older planner is dropped (its recipes were picked by other rules)
+ns.COMMIT_V = 4 -- v4: c.steps (route v2 S1). A v3 record is migrated once (Recalc), never dropped; older ones are dropped
 -- a new rule or material choice: the current profession's saved route goes; the others keep their commitments (their
 -- bought mats) and only their free picks are re-made (QA S12: Settings and the farm/buy toggle wiped every commitment)
 function ns.ResetRoutes(line)
     local all = type(CraftPathCharDB.route) == "table" and CraftPathCharDB.route or {}
-    for l, r in pairs(all) do if l ~= line and type(r) == "table" then r.spells, r.first = nil, nil end end
+    for l, r in pairs(all) do if l ~= line and type(r) == "table" then r.spells, r.first, r.proposal = nil, nil, nil end end
     if line then all[line] = nil end
     CraftPathCharDB.route = all
+end
+-- S8: an over-step (O1, `over = true`) still open past `until` keeps the scope alive
+local function overLeft(c, skill)
+    for _, s in ipairs(type(c.steps) == "table" and c.steps or {}) do if s.over and (s.to or 0) > skill then return true end end
+    return false
 end
 function ns.CommitLeft()
     local st = ns.state
     local saved = st.line and CraftPathCharDB.route and CraftPathCharDB.route[st.line]
     local c = saved and saved.committed
-    if not c or c.v ~= ns.COMMIT_V or st.skill >= (c["until"] or 0) then return nil end
+    if not c or (c.v ~= ns.COMMIT_V and c.v ~= 3) or (st.skill >= (c["until"] or 0) and not overLeft(c, st.skill)) then return nil end
     -- QA S11: the skill fell below where the commitment began (profession unlearned and learned again): the old steps from
     -- 164 stayed on screen at skill 1 and the quest had nothing to do
     if st.skill < (c.at or 0) then saved.committed = nil; return nil end
     -- QA S9: a damaged record (from/to shorter than spells) crashed every Recalc and was never replaced
     if type(c.spells) ~= "table" or type(c.from) ~= "table" or type(c.to) ~= "table" then saved.committed = nil; return nil end
     for i = 1, #c.spells do if type(c.from[i]) ~= "number" or type(c.to[i]) ~= "number" then saved.committed = nil; return nil end end
+    if c.steps ~= nil and not ns.StepsLoad(c.steps) then c.steps = nil end -- a damaged step list: migrated again from the index
     return c["until"], c.at
+end
+
+-- S9 reservation ledger: what the OLDER commitments of your other professions still need of item id (commit order, older
+-- first; writ orders and tasks come after every route, so they never reduce a route's stock). A line's "have" is
+-- Owned - this. shortcut: another line's remaining need is its saved steps from that line's last known skill, scaled for
+-- the current step; upgrade when lines refresh each other's c.steps.
+function ns.ReservedMap(line)
+    local all, out = CraftPathCharDB and CraftPathCharDB.route, {}
+    local mine = type(all) == "table" and type(all[line]) == "table" and all[line].committed
+    local myT = type(mine) == "table" and mine.t or math.huge
+    for l, rec in pairs(type(all) == "table" and all or {}) do
+        local c = l ~= line and type(rec) == "table" and rec.committed
+        if type(c) == "table" and type(c.steps) == "table" and ((c.t or 0) < myT or ((c.t or 0) == myT and l < (line or 0))) then
+            local skill = ns.lastSkill and ns.lastSkill[l] or c.at or 0
+            for _, s in ipairs(c.steps) do
+                local r = ns.RECIPES[s.spell or 0]
+                if r and s.to > skill and s.from < (c["until"] or 0) and type(s.crafts) == "number" then
+                    local share = s.from < skill and (s.to - skill) / math.max(1, s.to - s.from) or 1
+                    local n = math.ceil(s.crafts * share - 1e-9)
+                    for k = 1, #r[10], 2 do out[r[10][k]] = (out[r[10][k]] or 0) + n * r[10][k + 1] end
+                end
+            end
+        end
+    end
+    return out
+end
+function ns.Reserved(id, line) return ns.ReservedMap(line or ns.state.line)[id] or 0 end
+-- O7 / S15: sold out = your own search of this item (a price check or one you opened) found no lot in the last 2 h, and no
+-- vendor sells it. A partial scan that never looked at the item is not evidence.
+ns.SOLD_OUT_AGE = 7200
+function ns.SoldOut(id, ctx)
+    local s = CraftPathDB and type(CraftPathDB.scanned) == "table" and CraftPathDB.scanned[id]
+    if type(s) ~= "table" or s[1] ~= false or time() - (s[2] or 0) > ns.SOLD_OUT_AGE then return false end
+    if ns.VENDOR_MATS and ns.VENDOR_MATS[id] then return false end
+    local _, src = ctx and ctx.buy and ctx.buy(id)
+    return src ~= "vendor"
+end
+
+-- S2: does a purchase of id serve this stage? stageNeed (the current stage's shopping) - what older commitments of other
+-- lines reserve - writ orders - tasks. > 0: the purchase commits the route; else (order mats, another line's stock) never.
+function ns.StageNet(id)
+    local st, plan = ns.state, ns.plan
+    if not (id and plan and plan.line == st.line and plan.steps) then return 0 end
+    local q = ns.BuildQuest and ns.BuildQuest()
+    local stageTo = q and q.to or plan.to
+    local stage = {}
+    for _, s in ipairs(plan.steps) do if s.from < stageTo and not s.afterGap then stage[#stage + 1] = s end end
+    local need = 0
+    for _, it in ipairs(stage[1] and ns.Shopping(stage, plan.ctx) or {}) do if it.id == id and it.source ~= "craft" then need = need + (it.count or 0) end end
+    if need <= 0 then return 0 end
+    need = need - ns.Reserved(id, st.line)
+    for _, o in ipairs(ns.OrderNeeds and ns.OrderNeeds() or {}) do if o.id == id then need = need - (o.need or 0) end end
+    for _, b in ipairs(ns.TaskBuys and ns.TaskBuys() or {}) do if b.id == id then need = need - (b.need or 0) end end
+    return need
 end
 
 -- the plan for the selected profession: steps, totals, shopping, cost table, rare recipes
 function ns.Recalc()
     local st = ns.state
     if not st.line then ns.plan = nil; ns.Changed(); return end
+    local asked = ns.recalcWhy == "you asked"
+    if asked then ns.Breakpoint() end -- K4.5 "Recalculate route": waiting values are merged, every version part moves
+    -- U12: this character's very first plan (no route of any line yet) picks the mode by the purse, once
+    if ns.PurseDefault and not CraftPathDB.modeChosen and CraftPathCharDB.purse == nil and not (type(CraftPathCharDB.route) == "table" and next(CraftPathCharDB.route)) then
+        ns.Try("purse default", ns.PurseDefault, st.line, math.max(1, st.skill), st.target)
+    end
     local ctx = ns.Memo(ns.Ctx()) -- off again at the end (ns.plan.ctx outlives this frame)
     local from = math.max(1, st.skill)
     -- keep the route you started on: its recipes win unless another is clearly cheaper (the author: it re-planned after every
@@ -521,11 +712,27 @@ function ns.Recalc()
     -- remembered per character, so it survives /reload and logging out
     CraftPathCharDB.route = CraftPathCharDB.route or {}
     local saved = CraftPathCharDB.route[st.line]
-    -- the newest price you have (your auction check or Auctionator's scan): new prices = re-plan at them
-    -- over ALL saved prices, not the saved route's materials: a stamp that depends on the route itself made two routes
-    -- alternate 4 times in 3 s (the author's log 03:10, council)
-    local stamp = 0
-    for _, sc in pairs(CraftPathDB.scanned) do if type(sc) == "table" and (sc[2] or 0) > stamp then stamp = sc[2] end end
+    -- K7: the plan version, not the newest scan time: a single AH search or a purchase must not re-plan (the author's log 03:10:
+    -- two routes alternated 4 times in 3 s on a stamp that moved with every search). stamp = priceV.
+    local pv = ns.PlanV()
+    local stamp = pv[1]
+    local function chapterOf(x) for _, cap in ipairs(ns.RANK_CAPS) do if cap > x then return cap end end return 300 end
+    -- S8 scope end: past `until` with no over-step open, the rest of the committed list becomes the frozen proposal (no
+    -- jump); the next stage's fresh plan is only an offer (RouteChange.lua ns.StageOffer)
+    local scopeEnd = false
+    local oc = saved and saved.committed
+    -- O1 first: the scope's last step ending with leftovers gets its over-step before the scope can end (S8/S13)
+    if type(oc) == "table" and type(oc.steps) == "table" and oc.v == ns.COMMIT_V and saved.to == st.target and not asked
+        and st.skill >= (oc["until"] or 0) and not ns.CommitLeft() and ns.OverCheck and ns.StepsLoad(oc.steps) then
+        local ok, err = pcall(ns.OverCheck, st.line, oc, ns.StepsLoad(oc.steps), from, ctx)
+        if not ok then ns.LogError("ladder", err) end
+    end
+    if type(oc) == "table" and type(oc.steps) == "table" and saved.to == st.target and not ns.CommitLeft()
+        and st.skill >= (oc["until"] or 0) and st.skill >= (oc.at or 0) then
+        saved.proposal = { steps = oc.steps, total = oc.total, planV = pv, to = saved.to, from = from }
+        saved.committed, scopeEnd = nil, true
+        ns.Log({ k = "route", why = "scope end", line = st.line, skill = st.skill, rule = "scope end" })
+    end
     -- a committed route (sent to Auctionator or a material bought, ns.CommitRoute): its recipes stay up to `until` whatever
     -- the prices do (the author: bought the list, a minute later it showed another one). Ends at `until` or a new target.
     local committed = ns.CommitLeft() and saved.committed
@@ -546,34 +753,50 @@ function ns.Recalc()
         -- hysteresis (the author hates the list jumping): the step you're on holds its points unless another is clearly cheaper
         if type(saved.first) == "table" then ctx.hold = { spell = saved.first[1], to = saved.first[2] } end
     end
-    if committed then -- each point to its committed recipe; LevelPlan drops one only where it has no price or is grey
+    local cList = committed and ns.StepsLoad(committed.steps) -- nil: a v3 record (migrated below)
+    if committed then -- each point to its committed recipe (used only when the span is re-planned or a v3 record migrates)
         ctx.commitAt, ctx.ownSpell = {}, committed.own
-        for i, spell in ipairs(committed.spells) do
-            if ns.RECIPES[spell] then
-                for s = math.max(from, committed.from[i]), math.min(committed.to[i], committed["until"]) - 1 do ctx.commitAt[s] = spell end
+        -- route v2 S4: ctx.farDrop is gone (a committed later recipe sold in another zone stays; buying it is the tour's job)
+        if cList then
+            for _, s in ipairs(cList) do
+                if s.from < committed["until"] then for x = math.max(from, s.from), math.min(s.to, committed["until"]) - 1 do ctx.commitAt[x] = s.spell end end
+            end
+        else
+            for i, spell in ipairs(committed.spells) do
+                if ns.RECIPES[spell] then
+                    for s = math.max(from, committed.from[i]), math.min(committed.to[i], committed["until"]) - 1 do ctx.commitAt[s] = spell end
+                end
             end
         end
     end
-    -- inside a commitment: refresh, never re-pick (skill-ups, bags, prices, a learned recipe); "you asked" re-plans
     local steps, total, prev = nil, nil, ns.plan
     -- QA S10: back from another profession, this one's own last plan is the "previous" one (refresh inside a commitment,
     -- hysteresis outside); the other profession's plan made every switch a full re-pick (Engineering 12586 -> 3961)
     ns.planOf = ns.planOf or {}
     if not (prev and prev.line == st.line) then prev = ns.planOf[st.line] end
-    local same, asked = prev and prev.line == st.line and prev.to == st.target, ns.recalcWhy == "you asked"
+    local same = prev and prev.line == st.line and prev.to == st.target
     if same and ns.PinnedSteps then steps = ns.PinnedSteps(st.line, from, ctx); total = steps and prev.total end -- an Undo (RouteChange.lua)
-    if not steps and committed and same and prev.commit == committed and not asked then
-        steps = ns.TrimSteps(prev.steps, from, ctx)
-        total = steps and prev.total
-        -- stress F7 / rule 2: the committed step's reagent sold out (no price after a scan, not in your bags): re-plan only
-        -- its span, never silently (RouteChange.lua announces it as a forced change with Undo)
+    -- S1/S3: inside a commitment = refresh its SAVED steps, never re-pick: after a skill-up, a bag change, a /reload or a
+    -- relog alike (it used to need this session's previous plan, so a /reload re-planned the commitment)
+    if not steps and committed and cList and not asked then
+        -- the "what next" ladder (route v2 6.3): O1 keep crafting the leftovers, then O3 slide; each latched in c.steps
+        for _, fn in ipairs({ ns.OverCheck, ns.SlideCheck }) do
+            local ok, l = pcall(fn, st.line, committed, cList, from, ctx)
+            if not ok then ns.LogError("ladder", l) elseif l then cList = l end
+        end
+        steps = ns.TrimSteps(cList, from, ctx)
+        total = steps and committed.total
+        -- stress F7 / rule 2 / O7: the committed step's reagent sold out (your own search found none, no vendor) and less than
+        -- one craft in the bags: re-plan only its span, never silently (RouteChange.lua: forced change with Undo). Not proven
+        -- sold out = the step stays ("none on the auction now", Quest.lua)
         local cur = steps and steps[1]
         local r = cur and ns.RECIPES[cur.spell]
         local missing = r and select(3, ns.RecipeCost(r, ctx))
         if missing then -- a reagent nobody sells or you can make: only a real shortfall counts (what you hold is enough = fine)
             local short = false
             for k = 1, #r[10], 2 do
-                if (ctx.have and ctx.have(r[10][k]) or 0) < r[10][k + 1] * math.ceil(cur.crafts or 1) and not ctx.buy(r[10][k]) then short = true end
+                local id = r[10][k]
+                if ns.InBags(id) < r[10][k + 1] and not ctx.buy(id) and (ns.SoldOut(id, ctx) or not CraftPathDB.scanned[id]) then short = true end
             end
             if short then
                 for s, sp in pairs(ctx.commitAt or {}) do if sp == cur.spell then ctx.commitAt[s] = nil end end
@@ -582,36 +805,85 @@ function ns.Recalc()
         end
         if steps and ns.OfferCheck then ns.Try("offer", ns.OfferCheck, st.line, steps, from, ctx, stamp, committed) end -- rule 9: big shocks
     end
+    -- S7: no commitment = the frozen proposal. Skill, bag, mail and window events only refresh it; a full plan runs at a
+    -- breakpoint (none stored, a newer planV, a chapter crossed, Recalculate) and replaces it only through K8 (HoldRoute)
+    local prop = not committed and not steps and saved and saved.to == st.target and type(saved.proposal) == "table" and saved.proposal or nil
+    local propSteps = prop and ns.StepsLoad(prop.steps)
+    local kept = propSteps and ns.TrimSteps(propSteps, from, ctx)
+    local frozen, planned = false, false
+    if kept and not asked and not scopeEnd and ns.SameV(prop.planV, pv) and chapterOf(prop.from or from) == chapterOf(from) then
+        steps, total, frozen = kept, prop.total, true
+    end
     if not steps then
+        planned = true
+        local h = ctx.have
+        if committed and h and type(committed.bags) == "table" then -- S5: own-stock steps see only the stock at commit + bought for it
+            local bags, bought = committed.bags, committed.bought or {}
+            ctx.have = function(id) return math.min(h(id), (bags[id] or 0) + (bought[id] or 0)) end
+        end
         steps, total = ns.LevelPlan(st.line, from, st.target, ctx)
-        -- rule 8: plan-level hysteresis outside a commitment (a cleared saved route = a new rule or mode: a breakpoint)
-        if same and saved and saved.to == st.target and not committed and not asked and ns.HoldRoute then
-            local ok, held = pcall(ns.HoldRoute, prev, steps, from, ctx, total)
-            if not ok then ns.LogError("hysteresis", held) elseif held then steps, total = held, prev.total end
+        -- route v2 P3: pass 2 prices auction items at the fill price of the route's whole need (no third pass: R1); a
+        -- committed plan keeps pass 1
+        local qty = not committed and ns.QtyNeed and ns.QtyNeed(steps, ctx)
+        if qty then ctx.qty = qty; ns.Memo(ctx); steps, total = ns.LevelPlan(st.line, from, st.target, ctx) end
+        ctx.have = h
+        if committed then -- (the span re-plan / migration is written into the commitment below)
+        elseif scopeEnd and kept then -- S8: the carried-over list stays on screen, the next stage's plan is an offer
+            local alt, altTotal = steps, total
+            steps, total, planned = kept, prop.total, false
+            if ns.StageOffer then ns.Try("offer", ns.StageOffer, st.line, kept, alt, altTotal, from, ctx) end
+        elseif kept and not asked and ns.HoldRoute then -- K8: the stored proposal is the incumbent
+            local ok, held = pcall(ns.HoldRoute, { line = st.line, from = prop.from or from, steps = propSteps }, steps, from, ctx, total)
+            if not ok then ns.LogError("hysteresis", held) elseif held then steps, total = held, prop.total end
         end
     end
+    -- a saved list from before totals were saved (or a damaged one): empty totals rather than a crash downstream
+    if type(total) ~= "table" then total = { cost = 0, spend = 0, crafts = 0, learn = 0, recipes = 0, gaps = {}, ranks = {} } end
     if same and ns.NoteChange then ns.Try("route change", ns.NoteChange, prev, steps, from, committed, ns.recalcWhy, ctx) end
+    if committed and planned then -- the new list IS the commitment from here (S1: only through CommitPatch)
+        local migrate = not cList
+        ns.CommitPatch(st.line, function(c)
+            c.steps, c.total = ns.StepsSave(steps), ns.TotalSave(total)
+            if migrate then -- v3 -> v4: prices kept when it had them, the rest taken now (never dropped silently)
+                c.prices, c.chance, c.bags, c.bought, c.planV = c.prices or {}, {}, {}, c.bought or {}, pv
+                for _, s in ipairs(steps) do
+                    local r = s.from < c["until"] and ns.RECIPES[s.spell]
+                    if r then
+                        c.chance[s.spell] = c.chance[s.spell] or ns.Chance(r, s.from)
+                        for k = 1, #r[10], 2 do
+                            local id = r[10][k]
+                            c.prices[id] = c.prices[id] or ctx.buy(id)
+                            c.bags[id] = c.bags[id] or ns.Owned(id)
+                        end
+                    end
+                end
+            end
+        end)
+        if migrate or not asked then
+            ns.Log({ k = "route", why = ns.recalcWhy, line = st.line, skill = from, rule = migrate and "migrate" or "forced span" })
+        end
+    end
     local spells = {}
     for _, s in ipairs(steps) do spells[#spells + 1] = s.spell end
+    local proposal
+    if not committed then
+        proposal = (frozen or (scopeEnd and not planned and kept)) and prop
+            or { steps = ns.StepsSave(steps), total = ns.TotalSave(total), planV = pv, to = st.target, from = from }
+    end
+    local keepPending = saved and saved.to == st.target and not asked
     CraftPathCharDB.route[st.line] = { to = st.target, spells = spells, stamp = stamp, committed = committed or nil,
-                                       first = steps[1] and { steps[1].spell, steps[1].to } or nil }
+                                       first = steps[1] and { steps[1].spell, steps[1].to } or nil, planV = pv, proposal = proposal,
+                                       pending = keepPending and saved.pending or nil, offer = saved and saved.offer or nil }
     local key = st.line .. ":" .. tostring(CraftPathDB.sellMode) .. ":" .. tostring(CraftPathDB.onlyNow)
-    -- the cost table (Costs tab, overview, the guide comparison) is built when first read, not on every re-plan (stress: perf)
+    -- the cost table (Costs tab, overview, the plain-plan comparison) is built when first read, not on every re-plan (stress: perf)
     local function buildCosts()
     if not costCache[key] then
         costCache[key] = ns.CostTable(st.line, ns.Memo(ns.Ctx(true)))
-        local gd = ns.GUIDES and ns.GUIDES[st.line]
-        if gd then -- the reference route at today's prices, from scratch like the rows (trust: "CraftPath vs a guide")
-            local route, rod = {}, nil
-            for _, s in ipairs(gd.steps) do
-                local r = ns.RECIPES[s[3]]
-                -- a rod made for its last point is a tool for later, not leveling (expert: Runed Arcanite Rod ~140g at 299)
-                if r and ns.ROD_ITEMS[r[2]] and s[2] - s[1] <= 1 then rod = r else route[#route + 1] = { from = s[1], to = s[2], spell = s[3] } end
-            end
-            local gctx = ns.Memo(ns.Ctx(true))
-            local gm = ns.AddRanks(ns.RouteCost(st.line, route, gctx), st.line, 0, 300) -- the same rank fees as our 1-300 row
-            costCache[key].guide = { cash = gm.cash, net = gm.net, unknown = gm.unknown + (gd.missed or 0), url = gd.url,
-                                     rod = rod and rod[2], rodCost = rod and (ns.RecipeCost(rod, gctx)) }
+        local route = {}
+        for _, s in ipairs(ns.PlainSteps(st.line)) do route[#route + 1] = { from = s[1], to = s[2], spell = s[3] } end
+        if route[1] then -- the plain plan at today's prices, from scratch like the rows (trust: "Craftify vs no Craftify")
+            local gm = ns.AddRanks(ns.RouteCost(st.line, route, ns.Memo(ns.Ctx(true))), st.line, 0, 300) -- the same rank fees as our 1-300 row
+            costCache[key].plain = { cash = gm.cash, net = gm.net, unknown = gm.unknown + (300 - route[#route].to) }
         end
         if st.line == 333 then -- Enchanting: every range also without disenchanting, to show what it saves (the author)
             local nctx = ns.Memo(ns.Ctx(true)); nctx.noDE = true
@@ -705,21 +977,31 @@ local function finish()
 end
 
 local function store(id, rows)
-    local need = ns.scan.need[id] or 1
+    local old = CraftPathDB.scanned[id]
+    local need = ns.scan.need and ns.scan.need[id] or (type(old) == "table" and old[6]) or 1 -- a search you opened yourself: the last need
     local price = ns.FillPrice(rows, need)
     local supply = 0
     for _, r in ipairs(rows) do supply = supply + r[2] end
     CraftPathDB.scanned[id] = { price or false, time(), nil, nil, supply, need } -- [5] units on sale for [6] needed (Prices.lua deep)
-    if ns.IsDEItem and ns.IsDEItem(id) then -- a green to disenchant: its cheapest lots (unit price, how many) for the buy plan
-        local lots = {}
-        for i = 1, math.min(8, #rows) do lots[i] = { rows[i][1], rows[i][2] } end
-        CraftPathDB.scanned[id][4] = lots
+    -- every price level (unit price, how many), cheapest first: exact cost of N units and how many sit under a cap
+    -- (the author: "215 at 89c, 156 at 88c..." - Profit.lua batches and caps count them; DE greens use the first ones)
+    local lots = {}
+    for i = 1, math.min(40, #rows) do lots[i] = { rows[i][1], rows[i][2] } end
+    CraftPathDB.scanned[id][4] = lots
+    if price then -- route v2 U9: your own price history, a ring of 28 (Quest.lua ns.PriceMedian, the price-timing hint)
+        CraftPathDB.priceHist = CraftPathDB.priceHist or {}
+        local h = CraftPathDB.priceHist[id] or {}
+        h[#h + 1] = { math.floor(price + 0.5), time() }
+        while #h > 28 do table.remove(h, 1) end
+        CraftPathDB.priceHist[id] = h
     end
 end
 
 local nextItem
 local function readResults(id, timedOut)
-    if current ~= id then return end
+    -- an item you opened yourself at the auction (no check running): keep its price levels too
+    local passive = current ~= id
+    if passive and (current ~= nil or type(id) ~= "number") then return end
     current = nil -- a second results event for the same item must not start another chain
     local rows = {}
     local n = safe(C_AuctionHouse.GetNumCommoditySearchResults, id) or 0
@@ -738,6 +1020,7 @@ local function readResults(id, timedOut)
         end
         table.sort(rows, function(a, b) return a[1] < b[1] end)
     end
+    if passive then if #rows > 0 then pcall(store, id, rows); ns.Changed() end; return end
     if timer then timer:Cancel(); timer = nil end
     C_Timer.After(0.05, nextItem)
     ns.scan.done = ns.scan.done + 1
@@ -812,9 +1095,74 @@ end
 
 -- the Writs tab: writs, the items they ask for, materials of the ones you craft, sealed writs
 function ns.CheckWritPrices()
-    if busy or InCombatLockdown() then return end
-    local ids, need = ns.WritScanList(ns.Ctx(), ns.WritMe())
-    ns.StartScan(ids, need)
+    if busy or ns.sweep or InCombatLockdown() then return end
+    local function depth() local ids, need = ns.WritScanList(ns.Ctx(), ns.WritMe()); ns.StartScan(ids, need) end
+    if not ns.WritSweep(depth) then depth() end
+end
+-- route v2 W2: the Writs tab's "Check prices" first sweeps the auction by name: one browse query per word (the client's
+-- "Craftsman's Writ", then "Waylaid"), paged up to SWEEP_PAGES pages 0.3 s apart; every writ seen is recorded (Collect.lua
+-- SeenBrowse). It stops when you search yourself (a fresh result list while we only asked for more), close the auction or
+-- enter combat. A completed sweep marks known writs it didn't see (CraftPathDB.writNone[id] = priceV), moves priceV and
+-- writV, then runs the depth scan. Read-only: browse queries only, from the button click.
+ns.SWEEP_PAGES = 20
+function ns.WritSweep(onDone)
+    local ah = C_AuctionHouse
+    if ns.sweep or InCombatLockdown() or not (ah and ah.SendBrowseQuery and AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return false end
+    local c, loc = CraftPathDB.collect or {}, (GetLocale and safe(GetLocale)) or "enUS"
+    local s = { words = { (c.writPrefix and c.writPrefix[loc]) or "Craftsman's Writ", (c.cratePrefix and c.cratePrefix[loc]) or "Waylaid" },
+                w = 0, page = 0, seen = {}, onDone = onDone }
+    ns.sweep = s
+    ns.scan = { done = 0, total = ns.SWEEP_PAGES, running = true }
+    ns.SweepNext()
+    ns.Changed()
+    return true
+end
+local function sweepEnd(completed)
+    local s = ns.sweep
+    if not s then return end
+    ns.sweep = nil
+    ns.scan = { done = 0, total = 0, running = false }
+    if completed then
+        CraftPathDB.writNone = CraftPathDB.writNone or {}
+        ns.PricesChanged()
+        local v = ns.Ver(); v.writ = v.writ + 1
+        for _, w in pairs(ns.WRITS or {}) do if not s.seen[w[1]] then CraftPathDB.writNone[w[1]] = v.price else CraftPathDB.writNone[w[1]] = nil end end
+        if s.onDone then s.onDone() end
+    end
+    ns.Changed()
+end
+ns.SweepEnd = sweepEnd
+function ns.SweepNext() -- the next word's first page
+    local s = ns.sweep
+    s.w, s.page = s.w + 1, 0
+    local word = s.words[s.w]
+    if not word then sweepEnd(true); return end
+    s.expect = "UPDATED"
+    local q = { searchString = word, sorts = { { sortOrder = Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price or 0, reverseSort = false } }, filters = {}, itemClassFilters = {} }
+    if not safe(function() C_AuctionHouse.SendBrowseQuery(q) return true end) then sweepEnd(false) end
+end
+function ns.SweepEvent(e)
+    local s = ns.sweep
+    if not s then return end
+    if e == "AUCTION_HOUSE_CLOSED" or e == "PLAYER_REGEN_DISABLED" then sweepEnd(false); return end
+    local kind = e == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and "ADDED" or "UPDATED"
+    if s.expect == "ADDED" and kind == "UPDATED" then sweepEnd(false); return end -- you started a search of your own
+    local list = safe(C_AuctionHouse.GetBrowseResults)
+    for _, r in ipairs(type(list) == "table" and list or {}) do
+        local id = type(r) == "table" and r.itemKey and r.itemKey.itemID
+        if type(id) == "number" then s.seen[id] = true end
+    end
+    s.page = s.page + 1
+    ns.scan.done = math.min(ns.SWEEP_PAGES, ns.scan.done + 1)
+    ns.Changed()
+    local full = safe(C_AuctionHouse.HasFullBrowseResults)
+    local w = s.w
+    C_Timer.After(0.3, function()
+        if ns.sweep ~= s or s.w ~= w then return end
+        if full ~= false or s.page >= ns.SWEEP_PAGES then ns.SweepNext(); return end
+        s.expect = "ADDED"
+        if not safe(function() C_AuctionHouse.RequestMoreBrowseResults() return true end) then ns.SweepNext() end
+    end)
 end
 function ns.WritMe()
     local skills = {}
@@ -823,6 +1171,25 @@ function ns.WritMe()
 end
 
 -- ---------- Auctionator's full scan: notice it, pick its prices up when it's done ----------
+-- route v2 W6: Auctionator's second net over the writ id range (known writ ids ± 300, at most 1200 ids). A writ it saw
+-- today joins the board as collected (ns.SeenItem, src "auctionator"); an item the client hasn't cached is asked for, so
+-- the next pull can name it. Returns the writ ids found.
+function ns.WritNet()
+    local lo, hi
+    local function span(id) if type(id) == "number" and id > 0 then lo, hi = math.min(lo or id, id), math.max(hi or id, id) end end
+    for id in pairs(ns.WritSeedIds and ns.WritSeedIds() or {}) do span(id) end
+    for id in pairs(CraftPathDB.collect and CraftPathDB.collect.writs or {}) do span(id) end
+    local out = {}
+    if not lo then return out end
+    for id = lo - 300, math.min(hi + 300, lo - 300 + 1199) do
+        if ns.AuctionatorRecent(id) then
+            local kind = ns.SeenItem and ns.SeenItem(id, nil, "auctionator")
+            if kind == "writ" then out[#out + 1] = id
+            elseif not kind and C_Item and C_Item.RequestLoadItemDataByID then safe(C_Item.RequestLoadItemDataByID, id) end
+        end
+    end
+    return out
+end
 -- the plan's and the writs' items Auctionator saw today: into our saved prices (no auction searches)
 function ns.PullAuctionator()
     local ids, seen, need = {}, {}, {}
@@ -831,6 +1198,7 @@ function ns.PullAuctionator()
         for _, it in ipairs(ns.plan.shopping or {}) do if it.source ~= "craft" then add(it.id); need[it.id] = it.count end end
         for _, st in ipairs(ns.plan.steps or {}) do local r = ns.RECIPES[st.spell]; add(r and r[2]) end
     end
+    for _, id in ipairs(ns.WritNet()) do add(id) end -- W6 first: a writ found there joins the scan list below
     if ns.WritScanList and ns.WritMe then local w = ns.WritScanList(ns.Ctx(), ns.WritMe()); for _, id in ipairs(w) do add(id) end end
     local n = 0
     for _, id in ipairs(ids) do
@@ -862,7 +1230,58 @@ ns.ScanStarted, ns.ScanArrived = scanStarted, scanArrived -- the offline test ca
 
 -- ---------- what you own: this character (bags + bank), and your other characters (remembered when you play them) ----------
 -- the game's count with the bank, reagent bank and warband bank where the client has them (extra arguments are ignored elsewhere)
-function ns.Have(id) return safe(C_Item.GetItemCount, id, true, false, true, true) or 0 end
+-- route v2 U4: what the bank held at your last visit (CraftPathCharDB.bankSnap[id]) is a floor for the count with the bank.
+-- shortcut: bank count fallback until the Forever client is checked (remove if GetItemCount includes the bank at login)
+function ns.Have(id)
+    local n = safe(C_Item.GetItemCount, id, true, false, true, true) or 0
+    local snap = not ns.bankOpen and type(CraftPathCharDB) == "table" and type(CraftPathCharDB.bankSnap) == "table" and CraftPathCharDB.bankSnap[id]
+    if type(snap) == "number" and snap > 0 then n = math.max(n, ns.InBags(id) + snap) end
+    return n
+end
+-- the bank is open: what it holds now, per material and recipe item (the open bank is the truth, so no floor meanwhile)
+function ns.BankSnap()
+    if not ns.bankOpen then return end
+    local snap = {}
+    for id in pairs(ns.LineItems and ns.LineItems() or {}) do
+        local all, bags = safe(C_Item.GetItemCount, id, true, false, true, true) or 0, safe(C_Item.GetItemCount, id, false) or 0
+        if all > bags then snap[id] = all - bags end
+    end
+    CraftPathCharDB.bankSnap = snap
+end
+-- U5: letters you send. The open send form's attachments are read on MAIL_SEND_INFO_UPDATE (no hooks, no calls that
+-- send); MAIL_SEND_SUCCESS keeps the route materials and recipes among them for 24 h: CraftPathCharDB.sent[id] = {n, to, t}
+ns.SENT_KEEP = 86400
+function ns.MailDraft()
+    local items = {}
+    for i = 1, (ATTACHMENTS_MAX_SEND or 12) do
+        local _, id, _, count = safe(GetSendMailItem, i) -- (name, itemID, texture, count) on this client family
+        local link = GetSendMailItemLink and safe(GetSendMailItemLink, i)
+        local fromLink = type(link) == "string" and not ns.Secret(link) and tonumber(link:match("item:(%d+)"))
+        if fromLink then id = fromLink end -- the link is the safest id (older clients return a texture in that place)
+        if type(id) == "number" and not ns.Secret(id, count) and (ns.LineItems and ns.LineItems()[id]) then items[id] = (items[id] or 0) + (tonumber(count) or 1) end
+    end
+    local box = rawget(_G, "SendMailNameEditBox")
+    local to = box and box.GetText and safe(box.GetText, box)
+    ns.mailDraft = next(items) and { items = items, to = type(to) == "string" and not ns.Secret(to) and to or nil } or nil
+end
+function ns.MailSent(now)
+    local d = ns.mailDraft
+    ns.mailDraft = nil
+    now = now or time()
+    local sent = type(CraftPathCharDB.sent) == "table" and CraftPathCharDB.sent or {}
+    for id, s in pairs(sent) do if type(s) ~= "table" or now - (s.t or 0) > ns.SENT_KEEP then sent[id] = nil end end
+    for id, n in pairs(d and d.items or {}) do
+        local old = sent[id]
+        sent[id] = { n = n + (old and old.to == d.to and old.n or 0), to = d.to, t = now }
+    end
+    CraftPathCharDB.sent = sent
+    if d then ns.questCache = nil; if ns.Changed then ns.Changed() end end -- only the rows' text changes; never a re-plan
+end
+-- recent mail-out of an item (nil when none in the last 24 h)
+function ns.SentOf(id)
+    local s = type(CraftPathCharDB) == "table" and type(CraftPathCharDB.sent) == "table" and CraftPathCharDB.sent[id]
+    return type(s) == "table" and time() - (s.t or 0) <= ns.SENT_KEEP and s or nil
+end
 -- free slots in ordinary bags (not profession bags: crafted gear can't go there)
 function ns.FreeSlots()
     local f = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
@@ -878,12 +1297,41 @@ function ns.SlotsFor(id, n)
     local stack = select(8, safe(C_Item.GetItemInfo, id))
     return math.ceil((n or 0) / math.max(1, tonumber(stack) or 1))
 end
--- crafting a step needs room for what it makes (the author: "Create All 17" with no room in the bags)
+-- crafting a step needs room for what it makes (the author: "Create All 17" with no room in the bags). Step 28: the product's
+-- partial stack in the bags takes its share first. Reagents that run out free their slots only part-way through a batch,
+-- so they are not counted (the careful side: a warning too many, never a Create All that stops on full bags)
 function ns.SpaceFor(st)
     local r = st and ns.RECIPES[st.spell]
     if not r or r[2] <= 0 then return nil end
-    local need, free = ns.SlotsFor(r[2], st.crafts * r[3]), ns.FreeSlots()
+    local stack = math.max(1, tonumber((select(8, safe(C_Item.GetItemInfo, r[2])))) or 1)
+    local held = stack > 1 and ns.InBags(r[2]) % stack or 0
+    local room = held > 0 and stack - held or 0
+    local need, free = math.ceil(math.max(0, st.crafts * r[3] - room) / stack), ns.FreeSlots()
     if need > free then return need, free end
+end
+-- route v2 step 28: grey (Poor) items in the bags that a vendor buys, in bag order: { {bag, slot, id, n, each}, ... }, the
+-- count and their worth. Locked slots and crafting materials are skipped (the game's quality wins over our data, so a grey
+-- material such as leather scraps is never offered). Read-only: selling is the player's click on the Sell greys button
+function ns.Greys()
+    local api, out, worth = C_Container, {}, 0
+    if not (api and api.GetContainerNumSlots and api.GetContainerItemInfo) then return out, 0, 0 end
+    if not ns.reagentIds then
+        ns.reagentIds = {}
+        for _, r in pairs(ns.RECIPES) do local m = r[10]; if m then for i = 1, #m, 2 do ns.reagentIds[m[i]] = true end end end
+    end
+    for bag = 0, 4 do
+        for slot = 1, safe(api.GetContainerNumSlots, bag) or 0 do
+            local info = safe(api.GetContainerItemInfo, bag, slot)
+            if type(info) == "table" and info.quality == 0 and not info.hasNoValue and not info.isLocked and type(info.itemID) == "number"
+                and not ns.reagentIds[info.itemID] then
+                local each = tonumber((select(11, safe(C_Item.GetItemInfo, info.itemID)))) or 0
+                local n = tonumber(info.stackCount) or 1
+                out[#out + 1] = { bag, slot, info.itemID, n, each }
+                worth = worth + each * n
+            end
+        end
+    end
+    return out, #out, worth
 end
 function ns.InBags(id) return safe(C_Item.GetItemCount, id, false) or 0 end -- bags only: what you can craft with right now
 -- in the mailbox when you last looked (rescanned whenever you take a letter, so taken items aren't counted twice)
@@ -903,6 +1351,18 @@ local function snapshot()
     CraftPathDB.alts[charKey()] = { name = safe(UnitName, "player"), realm = safe(GetRealmName), side = ns.Faction(), t = time(), items = items }
 end
 ns.Snapshot = snapshot
+-- every recipe material and recipe item (bank snapshot, mail-out): built once
+function ns.LineItems()
+    if ns.lineItems then return ns.lineItems end
+    local t = {}
+    for _, r in pairs(ns.RECIPES) do
+        local m = r[10]
+        if m then for i = 1, #m, 2 do t[m[i]] = true end end
+        if r[8] == "i" and type(r[9]) == "number" then t[r[9]] = true end
+    end
+    ns.lineItems = t
+    return t
+end
 -- your other characters on this realm and side (mail reaches them) who hold this item: { { name, count }, ... } most first
 function ns.AltsHave(id)
     local out, me, realm, side = {}, charKey(), safe(GetRealmName), ns.Faction()
@@ -950,7 +1410,7 @@ local function onCastStart(guid, spell)
     local r = ns.RECIPES[spell]
     if r then castSkill[guid or "?"] = ns.Skill(r[1]) end
     -- how long this craft really takes for you (casts are long; the generated cast table is the fallback)
-    local _, _, _, s, e = UnitCastingInfo("player")
+    local _, _, _, s, e = safe(UnitCastingInfo, "player")
     if type(s) == "number" and type(e) == "number" and e > s then
         CraftPathDB.cast = CraftPathDB.cast or {}
         CraftPathDB.cast[spell] = (e - s) / 1000
@@ -970,6 +1430,7 @@ function ns.Duration(sec)
     if sec < 60 then return string.format(ns.Tr("~%d sec"), sec) end
     local m = math.floor(sec / 60 + 0.5)
     if m < 60 then return string.format(ns.Tr("~%d min"), m) end
+    if m >= 600 then return string.format(ns.Tr("~%d h"), math.floor(m / 60 + 0.5)) end -- 10 h+: the minutes don't fit the field
     return string.format(ns.Tr("~%d h %d min"), math.floor(m / 60), m % 60)
 end
 local function onCraft(spell, guid)
@@ -987,6 +1448,7 @@ local function onCraft(spell, guid)
         ns.Log({ k = "craft", spell = spell, line = line, before = before, after = after, colour = ns.Colour(r, before),
                  chance = math.floor(chance * 100 + 0.5), off = not counted and not ns.OnPlan(spell, line) and 1 or nil })
         if ns.ChanceLearn then ns.ChanceLearn(r, before, after) end
+        if ns.GreyStreak then ns.GreyStreak(spell, r, before, after) end -- P2 fallback: no game colour at this skill
     end)
 end
 ns.OnCraft = onCraft -- the offline test
@@ -1056,9 +1518,22 @@ local function onBought()
     -- QA L1: the quote the game showed for this purchase (COMMODITY_PRICE_UPDATED total) caps it; with no price at all an
     -- unrelated expense in the same second (a deposit) was booked as route spend
     local cap = b.quote or (unit and unit * n * 3)
+    local order = ns.OrderBuy and ns.OrderBuy(id, n) -- for a writ order only: never route spend, never a commit or re-plan (S2, W14)
+    if order then ns.Changed(); return end
     if b.before and b.line and fresh and cap then ns.SpendConfirm(b.line, "ah", cap, id, n, b.before) end
-    if b.line or (ns.RouteNeed and ns.RouteNeed(id) > 0) then ns.CommitRoute() end -- a route material: keep this route
+    ns.CommitBuy(id, n) -- this stage's material: keep this route (S2)
     if ns.plan then ns.recalcWhy = "bought at the auction"; ns.Recalc() end
+end
+-- S2: a purchase commits only for the current stage's net need (ns.StageNet > 0); more than that need commits the next
+-- chapter too. What it bought is kept in c.bought (S5: the own-stock cap). Order mats and another line's stock never commit.
+function ns.CommitBuy(id, n)
+    local net = ns.StageNet(id)
+    if net <= 0 then return false end
+    ns.CommitRoute(nil, (n or 0) > net)
+    local sv = ns.CommitLeft() and CraftPathCharDB.route[ns.state.line]
+    local c = sv and sv.committed
+    if c then c.bought = c.bought or {}; c.bought[id] = (c.bought[id] or 0) + (n or 0) end
+    return true
 end
 ns.PendingBuy = function(id, n, before, line, at) pendingBuys[#pendingBuys + 1] = { id = id, n = n, before = before, line = line, at = at, quote = ns.commodityQuote }; ns.commodityQuote = nil end -- the hook below; the offline test
 ns.OnBought = onBought
@@ -1090,7 +1565,9 @@ for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "SKILL_LINES_CHANGED", "TRA
                      "NEW_RECIPE_LEARNED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_CLOSED",
                      "AUCTION_HOUSE_SHOW", "REPLICATE_ITEM_LIST_UPDATE", "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
                      "PLAYERBANKSLOTS_CHANGED", "PLAYER_LOGOUT", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED","COMMODITY_PURCHASE_SUCCEEDED",
-                     "COMMODITY_PURCHASE_FAILED", "COMMODITY_PRICE_UPDATED", "QUEST_TURNED_IN", "LEARNED_SPELL_IN_TAB", "SKILL_LINE_SPECS_RANKS_CHANGED" }) do
+                     "COMMODITY_PURCHASE_FAILED", "COMMODITY_PRICE_UPDATED", "QUEST_TURNED_IN", "LEARNED_SPELL_IN_TAB", "SKILL_LINE_SPECS_RANKS_CHANGED",
+                     "MAIL_SEND_INFO_UPDATE", "MAIL_SEND_SUCCESS", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED",
+                     "PLAYER_REGEN_DISABLED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 local pending, pendingSkill = false, false
@@ -1104,22 +1581,37 @@ ns.CoreOnEvent = (function(_, e, a1, a2, a3)
         CraftPathCharDB = CraftPathCharDB or {}
         CraftPathCharDB.known = CraftPathCharDB.known or {}
         CraftPathCharDB.targets = CraftPathCharDB.targets or {}
+        -- the author's D2: a fresh install stores no mode here; its first plan picks one by the purse (ns.PurseDefault: Fast or
+        -- Balanced with a reason), Balanced values until then. Someone who already used it keeps Balanced, the old default.
+        if CraftPathDB.routeMode == nil and CraftPathDB.welcomed then CraftPathDB.routeMode = "balanced" end
         ns.ApplyRouteMode(CraftPathDB.routeMode) -- Budget / Balanced / Fast (Prices.lua)
         ns.ChanceBackfill(); ns.chanceAdj = nil -- the skill-up counts from the crafts already logged (once), this account's DB
         -- keep saved data from growing forever: old auction checks (2 weeks), characters not seen for 90 days (review)
         local now = time()
-        for id, s in pairs(CraftPathDB.scanned) do if type(s) ~= "table" or now - (s[2] or 0) > 14 * 86400 then CraftPathDB.scanned[id] = nil end end
+        for id, s in pairs(CraftPathDB.scanned) do
+            if type(s) ~= "table" or now - (s[2] or 0) > 14 * 86400 then CraftPathDB.scanned[id] = nil
+            elseif now - (s[2] or 0) > 7 * 86400 then s[4] = nil end -- price levels: a week (the author), the price itself two
+        end
+        for id, h in pairs(CraftPathDB.priceHist or {}) do -- U9 history: an item not checked for 2 weeks goes
+            if type(h) ~= "table" or not h[#h] or now - (h[#h][2] or 0) > 14 * 86400 then CraftPathDB.priceHist[id] = nil end
+        end
         for key, c in pairs(CraftPathDB.alts or {}) do if now - (c.t or 0) > 90 * 86400 then CraftPathDB.alts[key] = nil end end
         return
     end
     if e == "PLAYER_LOGOUT" then pcall(snapshot); return end
-    if (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_SUCCEEDED") and issecretvalue and (issecretvalue(a1) or issecretvalue(a3)) then return end
+    if (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_SUCCEEDED") and ns.Secret(a1, a2, a3) then return end
     if e == "UNIT_SPELLCAST_START" then if a1 == "player" and ns.RECIPES[a3] then pcall(onCastStart, a2, a3) end; return end
     if e == "UNIT_SPELLCAST_SUCCEEDED" then if a1 == "player" and ns.RECIPES[a3] then pcall(onCraft, a3, a2) end; return end
     if e == "COMMODITY_PURCHASE_SUCCEEDED" then pcall(onBought); return end
     if e == "COMMODITY_PURCHASE_FAILED" then table.remove(pendingBuys, 1); return end
-    if e == "COMMODITY_PRICE_UPDATED" then ns.commodityQuote = type(a2) == "number" and a2 > 0 and a2 or nil; return end -- unitPrice, totalPrice
-    if e == "BAG_UPDATE_DELAYED" or e == "BANKFRAME_OPENED" or e == "BANKFRAME_CLOSED" or e == "PLAYERBANKSLOTS_CHANGED" then snapSoon(); return end
+    if e == "COMMODITY_PRICE_UPDATED" then ns.commodityQuote = type(a2) == "number" and not ns.Secret(a2) and a2 > 0 and a2 or nil; return end -- unitPrice, totalPrice
+    if e == "MAIL_SEND_INFO_UPDATE" then pcall(ns.MailDraft); return end -- U5
+    if e == "MAIL_SEND_SUCCESS" then pcall(ns.MailSent); return end
+    if e == "BAG_UPDATE_DELAYED" or e == "BANKFRAME_OPENED" or e == "BANKFRAME_CLOSED" or e == "PLAYERBANKSLOTS_CHANGED" then
+        if e == "BANKFRAME_OPENED" then ns.bankOpen = true elseif e == "BANKFRAME_CLOSED" then ns.bankOpen = nil end
+        if ns.bankOpen then pcall(ns.BankSnap) end -- U4: the open bank is counted as it changes
+        snapSoon(); return
+    end
     if e == "REPLICATE_ITEM_LIST_UPDATE" then if ns.auctionatorScanning then scanArrived() end; return end
     if e == "COMMODITY_SEARCH_RESULTS_UPDATED" then pcall(readResults, a1); return end
     if e == "ITEM_SEARCH_RESULTS_UPDATED" then
@@ -1127,7 +1619,8 @@ ns.CoreOnEvent = (function(_, e, a1, a2, a3)
         if id then pcall(readResults, id) end
         return
     end
-    if e == "AUCTION_HOUSE_CLOSED" then queue = {}; if busy then finish() end; return end
+    if e:find("^AUCTION_HOUSE_BROWSE") or e == "PLAYER_REGEN_DISABLED" then ns.SweepEvent(e); return end
+    if e == "AUCTION_HOUSE_CLOSED" then ns.SweepEvent(e); queue = {}; if busy then finish() end; return end
     if (e == "TRADE_SKILL_SHOW" or e == "AUCTION_HOUSE_SHOW") and not ns.externalFresh and ns.ExternalSource() then
         ns.externalFresh = true; ns.PricesChanged()
     end
@@ -1148,8 +1641,8 @@ ns.CoreOnEvent = (function(_, e, a1, a2, a3)
                 if not price and GetMerchantItemInfo then local _, _, p, q = safe(GetMerchantItemInfo, index); price, stack = p, q end
                 local line = ns.state.line
                 local wanted = id and line and ((ns.RouteNeed and ns.RouteNeed(id) > 0) or (ns.PatternsToLearn and ns.PatternsToLearn()[id]) or ns.RecipeItemOf and ns.RecipeItemOf(id) == line)
-                if id and line and ns.RouteNeed and ns.RouteNeed(id) > 0 then ns.CommitRoute() end
                 local n = qty or stack or 1
+                if id and line and not (ns.OrderBuy and ns.OrderBuy(id, 0)) then ns.CommitBuy(id, n) end -- a writ order's buy never commits
                 if wanted and price then ns.SpendConfirm(line, (ns.RecipeItemOf and ns.RecipeItemOf(id) == line) and "recipe" or "vendor", math.floor(price * n / math.max(1, stack or 1) + 0.5), id, n) end -- booked once the gold left
                 -- off-plan (the author 12-05 logbook): a material of this profession the list doesn't ask for; food or arrows aren't logged
                 if id and line and price and not wanted and ns.IsLineMat(id, line) then

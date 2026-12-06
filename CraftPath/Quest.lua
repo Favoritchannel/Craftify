@@ -23,7 +23,7 @@ function ns.LearnReq(spell, r)
 end
 local function place(t) return t and { name = t[1], zone = t[3], x = t[4], y = t[5] } or nil end
 -- a step the route works without: selling leftovers, collecting for later stages (buying or crafting can't be skipped)
-function ns.Skippable(o) return (o.kind == "sell" or o.kind == "collect") and (o.id or 0) > 0 end
+function ns.Skippable(o) return ((o.kind == "sell" or o.kind == "collect") or (o.optional and not o.done)) and (o.id or 0) > 0 end -- A1: an unsure recipe for later too
 function ns.SetSkipped(o, on) -- nil o: restore every skipped step
     CraftPathCharDB.skip = CraftPathCharDB.skip or {}
     if o then CraftPathCharDB.skip[o.kind .. ":" .. o.id] = on or nil else CraftPathCharDB.skip = {} end
@@ -34,6 +34,47 @@ function ns.HereZone()
     local map = C_Map and C_Map.GetBestMapForUnit and safe(C_Map.GetBestMapForUnit, "player")
     for name, id in pairs(ns.ZONE_MAP or {}) do if id == map then return name end end
     return safe(GetRealZoneText) or ""
+end
+-- route v2 step 18 (T3-T6, T10, T14): the stage's trip as a tour. Errands here come first (rows group 1: buy before you
+-- leave, T3). The other zones are ordered by travel time (ns.OrderStops) once per stage and kept in
+-- CraftPathCharDB.tripPlan[line] = { to (the stage end), v (graphV), order }: an emptied zone leaves in place, a new one goes
+-- in at its cheapest place after the current stop (ns.TourKeep); a full re-order only at a new graphV (a breakpoint). The
+-- end (T5) is the cheapest of the trip's capital, where you are, your side's capitals and your ready hearthstone's town
+-- (T6: then "hearth back", ~15 s). q.trip gets sec, est (T13), back, hearth and pos (zone -> tour index).
+ns.HEARTH_SEC = 15
+-- T14: the trip card's one line, "Trip ~14 min, 3 stops" (+ "(time estimated)", + "hearth back")
+function ns.TripCard(t)
+    return string.format(ns.Tr("Trip ~%d min, %d stops"), math.max(1, math.floor((t.sec or 0) / 60 + 0.5)), #t.zones)
+        .. (t.est and (" " .. ns.Tr("(time estimated)")) or "") .. (t.hearth and (" · " .. ns.Tr("hearth back")) or "")
+end
+function ns.StageTour(q, line, zone, me)
+    local t, side, known = q.trip, me.faction or ns.Faction(), ns.TaxiKnown()
+    local backs, seen = {}, {}
+    local function addB(z) if z and z ~= "" and not seen[z] then seen[z] = true; backs[#backs + 1] = z end end
+    addB(t.back); addB(zone)
+    local caps = {}
+    for z in pairs(ns.CAPITALS[side] or {}) do caps[#caps + 1] = z end
+    table.sort(caps)
+    for _, z in ipairs(caps) do addB(z) end
+    local hearth = ns.HearthZone and ns.HearthZone()
+    addB(hearth)
+    local order = ns.OrderStops(t.zones, zone, { side = side, known = known, backs = backs })
+    if not me.skill and type(CraftPathCharDB) == "table" then -- the real quest (not a preview of another skill) keeps its order
+        CraftPathCharDB.tripPlan = CraftPathCharDB.tripPlan or {}
+        local v, tp = ns.Ver().graph, CraftPathCharDB.tripPlan[line]
+        if type(tp) == "table" and tp.to == q.to and tp.v == v and type(tp.order) == "table" then order = ns.TourKeep(tp.order, t.zones, side, known) end
+        CraftPathCharDB.tripPlan[line] = { to = q.to, v = v, order = order }
+    end
+    local sec, est, at = 0, false, zone
+    for _, z in ipairs(order) do local s, e = ns.LegSec(at, z, side, known); sec, est, at = sec + s, est or e, z end
+    local bs, bz
+    for _, z in ipairs(backs) do
+        local s = z == hearth and ns.HEARTH_SEC or ns.LegSec(at, z, side, known)
+        if not bs or s < bs then bs, bz = s, z end
+    end
+    local pos = {}
+    for i, z in ipairs(order) do pos[z] = i end
+    t.zones, t.sec, t.est, t.back, t.hearth, t.pos = order, sec + (bs or 0), est, bz or t.back, (bz ~= nil and bz == hearth) or nil, pos
 end
 
 -- the trainer for a set of recipes: the one who teaches most of them, nearest first; each recipe gets its own when
@@ -152,6 +193,25 @@ function ns.LogQuest(q)
                  add = add[1] and table.concat(add, " ") or nil, gone = gone[1] and table.concat(gone, " ") or nil, chg = chg[1] and table.concat(chg, " ") or nil })
     end
 end
+-- route v2 O4: a top-up row's exact amount and what it reaches: "buy 6 more Silk Cloth to reach Azure Silk Hood (145)" =
+-- the last step of this stage using the item ends at S, the recipe after it is the target (none: "to finish the stage").
+-- D may grow at once and shrinks only by >= 3 (R13 jitter), per line and item for this session.
+ns.topD = ns.topD or {}
+function ns.TopUpInfo(plan, seg, id, d, skill)
+    local last
+    for _, s in ipairs(seg) do
+        local r = ns.RECIPES[s.spell]
+        for k = 1, #(r and r[10] or {}), 2 do if r[10][k] == id and s.to > skill then last = s end end
+    end
+    local key, target = plan.line .. ":" .. id, nil
+    for i, s in ipairs(plan.steps) do -- (the same recipe going on into the next chapter is no new target)
+        if s == last and plan.steps[i + 1] and plan.steps[i + 1].spell ~= s.spell then target = plan.steps[i + 1].spell end
+    end
+    local old = ns.topD[key]
+    if old and d < old and old - d < 3 then d = old end
+    ns.topD[key] = d
+    return { n = d, to = last and last.to or plan.to, target = target }
+end
 -- me (optional, for the offline test): { skill, max, level, zone, known, have, owned, inMail, faction }
 buildQuest = function(me)
     local plan, st = ns.plan, ns.state
@@ -161,7 +221,8 @@ buildQuest = function(me)
     local level = me.level or safe(UnitLevel, "player") or 60
     local zone = me.zone or ns.HereZone()
     local known = me.known or CraftPathCharDB.known or {}
-    local have, owned, inMail = me.have or ns.Have, me.owned or ns.Owned, me.inMail or ns.InMail
+    -- owned: the plan's own "have" (route v2 S9: Owned minus what an older commitment of another profession holds)
+    local have, owned, inMail = me.have or ns.Have, me.owned or (plan.ctx and plan.ctx.have) or ns.Owned, me.inMail or ns.InMail
     local q = { line = plan.line, from = skill, objectives = {} }
     local O = q.objectives
 
@@ -171,6 +232,29 @@ buildQuest = function(me)
     local rankNow = nextCap and nextCap <= 300 and cap < plan.to and skill >= ns.RankMin(plan.line, nextCap) and level >= (ns.RANK_LEVEL[nextCap] or 0)
     if cap == 0 then rankNow, nextCap = true, 75 end -- not learned yet: the profession itself first
     local effCap = rankNow and nextCap or cap
+    -- trip bundle (the author, Alchemy 225 -> Rogvar in Swamp of Sorrows): a far trainer (outside your capitals) the route sends you
+    -- to now - the rank at the cap - or the trainer of the far zone you stand in. Route recipes he teaches don't end the
+    -- stage: each is learned there when the skill allows (one visit), and the town you leave from buys for all of them
+    local side0 = me.faction or ns.Faction()
+    local caps0 = ns.CAPITALS and ns.CAPITALS[side0] or {}
+    local farT
+    if ns.NearestTrainers and not caps0[zone] then
+        for _, t in ipairs(ns.TRAINERS and ns.TRAINERS[plan.line] or {}) do
+            local sd = ns.VendorSide({ t[1], t[3], t[4], t[5], t[6] })
+            if not farT and t[3] == zone and (sd == "N" or sd == side0) then farT = t end
+        end
+    end
+    if not farT and ns.NearestTrainers and rankNow and cap > 0 and skill >= cap and not (ns.RankSpecial and ns.RankSpecial(plan.line, nextCap, side0)) then
+        local ts, inCap = ns.NearestTrainers(plan.line, nextCap, 8, nil, nextCap), false
+        for _, t in ipairs(ts) do inCap = inCap or caps0[t[3]] or false end
+        if ts[1] and not inCap then farT = ts[1] end
+    end
+    local function farTeaches(spell, r)
+        if not farT or known[spell] or r[8] ~= "t" then return false end
+        for _, t in ipairs(ns.NearestTrainers(plan.line, r[4], 20, spell)) do if t[7] == farT[7] then return true end end
+        return false
+    end
+    local bundle = farT and farT[3] ~= zone -- leaving for him: buy everything the trip's steps need here, now
 
     -- the stretch: steps you can do without another trainer visit
     local seg = {}
@@ -178,7 +262,7 @@ buildQuest = function(me)
         if s.afterGap then break end
         local r = ns.RECIPES[s.spell]
         if s.from >= effCap then q.stop, q.stopWhy, q.stopCap = s.from, "rank", effCap; break end
-        if not known[s.spell] and r[8] == "t" and r[4] > math.max(skill, 1) then q.stop, q.stopWhy, q.stopSpell = s.from, "learn", s.spell; break end
+        if not known[s.spell] and r[8] == "t" and r[4] > math.max(skill, 1) and not (bundle and farTeaches(s.spell, r)) then q.stop, q.stopWhy, q.stopSpell = s.from, "learn", s.spell; break end
         if r.de and seg[1] and r[4] > math.max(skill, 1) then q.stop, q.stopWhy, q.stopSpell = s.from, "de", s.spell; break end -- next band: next quest
         seg[#seg + 1] = s
     end
@@ -218,7 +302,7 @@ buildQuest = function(me)
         local block
         for _, it in ipairs(ns.Shopping({ seg[i] }, plan.ctx)) do
             local r = it.source == "craft" and it.spell and ns.RECIPES[it.spell]
-            if r and not known[it.spell] and r[8] ~= "s" and r[4] > math.max(skill, 1) and have(it.id) == 0 then block = it.spell end
+            if r and not known[it.spell] and r[8] ~= "s" and r[4] > math.max(skill, 1) and have(it.id) == 0 and not (bundle and farTeaches(it.spell, r)) then block = it.spell end
         end
         if block then
             for k = #seg, i, -1 do seg[k] = nil end
@@ -253,38 +337,55 @@ buildQuest = function(me)
     if rankNow and cap < effCap then wants[#wants + 1] = { kind = "rank", cap = nextCap, skill = nextCap, cost = ns.RankCost(plan.line, nextCap) } end
     for _, s in ipairs(plan.steps) do
         local r = ns.RECIPES[s.spell]
-        if not s.afterGap and not seen[s.spell] and r[8] == "t" and not known[s.spell] and r[4] <= math.max(skill, 1) then -- a new profession counts as skill 1
+        -- the far trainer's recipe, learnable by this stage's end (leaving: any the trip's stage reaches): in his group
+        local trip = (ns.LearnReq(s.spell, r) <= q.to or (bundle and s.from < q.to)) and farTeaches(s.spell, r)
+        if not s.afterGap and not seen[s.spell] and r[8] == "t" and not known[s.spell] and (r[4] <= math.max(skill, 1) or trip) then -- a new profession counts as skill 1
             seen[s.spell] = true
             local req = ns.LearnReq(s.spell, r) -- above your skill: shown by its craft row, "from skill N", never the current row
-            wants[#wants + 1] = { kind = "learn", spell = s.spell, skill = r[4], cost = r[9] or 0, at = req > skill and req or nil }
+            wants[#wants + 1] = { kind = "learn", spell = s.spell, skill = r[4], cost = r[9] or 0, at = req > skill and req or nil, trip = trip or nil,
+                                  later = s.from >= q.to or nil } -- A2: a later stage's recipe learned on this visit ("for later: fee")
         end
     end
     -- the recipes of in-between items and tools this stage makes (cured hides, bolts, rods) - learn those too
     -- (simulation: "make Cured Medium Hide" with nobody telling you to learn it)
     -- bought up front: every step whose recipe you know or can learn now; one you can't learn yet is bought when you
     -- reach it (the author: the potion 85-90 was skipped, its mats were dead weight)
-    local buyNow, buyAt = {}, {}
+    local buyNow, buyAt, leaveSteps = {}, {}, {}
     for i, s in ipairs(seg) do
         local r = ns.RECIPES[s.spell]
         local feedsOn = false -- it uses what an up-front step crafts anyway: stays up front (powder -> dynamite, test 70)
         for _, b in ipairs(buyNow) do for k = 1, #(r[10] or {}), 2 do feedsOn = feedsOn or ns.RECIPES[b.spell][2] == r[10][k] end end
         -- (unknown but learnable now stays up front: the author, Engineering 178 - one trip for the stage)
         -- only a recipe you can't learn yet waits (coordinator 12-04: short learnable steps deferred raised shopping stops +32%)
-        if i > 1 and not r.de and not feedsOn and not known[s.spell] and r[8] ~= "s" and ns.LearnReq(s.spell, r) > skill then buyAt[s.spell] = buyAt[s.spell] or s.from else buyNow[#buyNow + 1] = s end
+        local defer = i > 1 and not r.de and not feedsOn and not known[s.spell] and r[8] ~= "s" and ns.LearnReq(s.spell, r) > skill
+        if defer and not bundle then buyAt[s.spell] = buyAt[s.spell] or s.from else buyNow[#buyNow + 1] = s end
+        if defer and bundle then leaveSteps[#leaveSteps + 1] = s end -- trip bundle: bought before you leave
     end
     q.buySteps, q.buyAt = buyNow, buyAt
     local stageList = ns.Shopping(buyNow, plan.ctx)
-    local getPatterns = {}
+    local getPatterns, listed = {}, {}
+    for _, it in ipairs(stageList) do if it.recipe then listed[it.id] = true end end
     for _, it in ipairs(stageList) do
         local sp = it.source == "craft" and it.spell
         local r = sp and ns.RECIPES[sp]
-        if r and not known[sp] and not seen[sp] and r[8] ~= "s" then
+        -- a pattern on the list you can learn now: its buy row and "learn from your bags" row below say it (the author's friend)
+        local onList = r and r[8] == "i" and listed[r[9]] and r[4] <= skill
+        if r and not known[sp] and not seen[sp] and r[8] ~= "s" and not onList then
             seen[sp] = true
-            if r[8] == "t" and r[4] <= math.max(skill, 1) then wants[#wants + 1] = { kind = "learn", spell = sp, skill = r[4], cost = r[9] or 0, at = ns.LearnReq(sp, r) > skill and ns.LearnReq(sp, r) or nil }
+            local trip = r[8] == "t" and r[4] > math.max(skill, 1) and math.max(r[4], ns.LearnReq(sp, r)) <= q.to and farTeaches(sp, r) -- Stonescale Oil: Rogvar too
+            if r[8] == "t" and (r[4] <= math.max(skill, 1) or trip) then wants[#wants + 1] = { kind = "learn", spell = sp, skill = r[4], cost = r[9] or 0, at = ns.LearnReq(sp, r) > skill and ns.LearnReq(sp, r) or nil, trip = trip or nil }
             else getPatterns[#getPatterns + 1] = { kind = "getpattern", spell = sp, id = r[9], done = false, at = r[4] > skill and r[4] or nil } end
         end
     end
+    for _, it in ipairs(farT and plan.shopping or {}) do -- a route step's in-between recipe he teaches, learnable by the stage's end
+        local r = it.source == "craft" and it.spell and ns.RECIPES[it.spell]
+        if r and not seen[it.spell] and not known[it.spell] and r[4] > math.max(skill, 1) and math.max(r[4], ns.LearnReq(it.spell, r)) <= q.to and farTeaches(it.spell, r) then
+            seen[it.spell] = true
+            wants[#wants + 1] = { kind = "learn", spell = it.spell, skill = r[4], cost = r[9] or 0, at = math.max(r[4], ns.LearnReq(it.spell, r)), trip = true }
+        end
+    end
     assignTrainers(plan.line, wants)
+    for _, w in ipairs(wants) do if w.trip and not w.here then w.npc = place(farT) end end
     for _, w in ipairs(wants) do -- Cooking/First Aid: Expert is a book, Artisan a quest (Fixes.lua)
         local sp, p
         if w.kind == "rank" and ns.RankSpecial then sp, p = ns.RankSpecial(plan.line, w.cap, me.faction or ns.Faction()) end
@@ -404,17 +505,50 @@ buildQuest = function(me)
             O[#O + 1] = { kind = kind, id = it.id, need = it.count, got = math.min(own, it.count), done = left == 0,
                           npc = kind == "vendor" and vendorOf[it.id] or nil, recipe = it.recipe, uses = it.uses, useN = useN(it),
                           topUp = left > 0 and not it.recipe and own > 0 and own >= 0.8 * (it.min or it.count) or nil } -- most of it in the bags: craft first, top up after (the author: milk)
+            do -- route v2 O4/O6/O7 on the row itself: the exact top-up and its target, the purse's portion, none on sale
+                local o = O[#O]
+                if o.topUp then o.topUp = ns.TopUpInfo(plan, seg, it.id, left, skill) end
+                local price = left > 0 and plan.ctx.buy and plan.ctx.buy(it.id)
+                local money = left > 0 and (me.money or safe(GetMoney))
+                if price and type(money) == "number" and money < left * price then
+                    o.portion = { n = math.floor(money / price), money = money, gap = left * price - money }
+                end
+                if left > 0 and kind == "ah" and not price and not it.recipe then -- O7: "none on the auction now" + one farm line (D5)
+                    o.none = ns.SoldOut and ns.SoldOut(it.id, plan.ctx) and "sold" or "none"
+                    o.farmAlt = ns.FarmSources and ns.FarmSources(it.id, farmMe)[1] or nil
+                end
+            end
             local inB = inBags(it.id)
             local bank = have(it.id) - inB -- bought earlier and put in the bank: take it before crafting
             if bank > 0 and inB < (it.min or it.count) and left == 0 then
                 O[#O + 1] = { kind = "bank", id = it.id, need = math.min(bank + inB, it.min or it.count), got = inB }
             end
             if it.recipe then -- a pattern: learn it from your bags once you have it (once; only when your skill allows it)
-                for _, s in ipairs(seg) do
-                    if ns.RECIPES[s.spell][9] == it.id and not known[s.spell] and not seen[s.spell] and ns.RECIPES[s.spell][4] <= skill then
-                        seen[s.spell] = true
-                        O[#O + 1] = { kind = "pattern", id = it.id, spell = s.spell, done = false, from = kind == "vendor" and vendorOf[it.id] or nil, fromAH = kind == "ah" } -- where to buy it (the author: "where do I get it?")
+                local spells = {}
+                for _, s in ipairs(seg) do spells[#spells + 1] = s.spell end
+                for _, x in ipairs(list) do if x.source == "craft" and x.spell then spells[#spells + 1] = x.spell end end -- an in-between item's pattern too
+                for _, sp in ipairs(spells) do
+                    local sr = ns.RECIPES[sp]
+                    if sr[8] == "i" and sr[9] == it.id and not known[sp] and not seen[sp] and sr[4] <= skill then
+                        seen[sp] = true
+                        O[#O + 1] = { kind = "pattern", id = it.id, spell = sp, done = false, from = kind == "vendor" and vendorOf[it.id] or nil, fromAH = kind == "ah" } -- where to buy it (the author: "where do I get it?")
                     end
+                end
+            end
+        end
+    end
+    -- trip bundle: a row only the trip's later steps need says so - "buy before you leave: needed at 256-280"
+    if leaveSteps[1] then
+        local early, isLeave, nowSteps = {}, {}, {}
+        for _, s in ipairs(leaveSteps) do isLeave[s] = true end
+        for _, s in ipairs(buyNow) do if not isLeave[s] then nowSteps[#nowSteps + 1] = s end end
+        for _, it in ipairs(ns.Shopping(nowSteps, plan.ctx)) do early[it.id] = true end
+        for _, s in ipairs(leaveSteps) do -- its recipe, materials and in-between items' materials (Stonescale Eel)
+            local ids = {}
+            for _, it in ipairs(ns.Shopping({ s }, plan.ctx)) do ids[it.id] = true end
+            for _, o in ipairs(O) do
+                if (o.kind == "vendor" or o.kind == "ah") and not early[o.id] and ids[o.id] then
+                    o.leaveFrom, o.leaveTo = math.min(o.leaveFrom or s.from, s.from), math.max(o.leaveTo or s.to, s.to)
                 end
             end
         end
@@ -464,13 +598,15 @@ buildQuest = function(me)
     end
     -- Create All (sim 2026-12-05): the crafts this row still needs, and whether "Create All" with what's in the bags stays
     -- inside it (at most one craft over); if not, the row says "Create N", naming the later step the rest is for
-    local function createCount(o, n, after)
+    -- route v2 U3/O2: "Create All" crafts everything in the bags (the bank doesn't count; another profession's reserved stock
+    -- in the bags would be eaten too, so it is not subtracted); slack = one craft, 0 for an over-step (O1: its leftovers)
+    local function createCount(o, n, after, slack)
         local r = ns.RECIPES[o.spell]
         if o.done or not r or not r[10] or not r[10][1] then return end
         local can = math.huge
-        for k = 1, #r[10], 2 do can = math.min(can, math.floor(have(r[10][k]) / r[10][k + 1])) end
+        for k = 1, #r[10], 2 do can = math.min(can, math.floor(inBags(r[10][k]) / r[10][k + 1])) end
         o.createN = math.max(1, n)
-        o.createAll = can <= o.createN + 1 or nil
+        o.createAll = can <= o.createN + (slack or 1) or nil
         if o.createAll then return end
         for i = after + 1, #seg do
             local s = seg[i]
@@ -489,15 +625,20 @@ buildQuest = function(me)
         if not spaceChecked and skill < s.to and ns.SpaceFor then -- room in the bags for what the next crafting makes
             spaceChecked = true
             local need, free = ns.SpaceFor(s)
-            if need then O[#O + 1] = { kind = "space", spell = s.spell, crafts = s.crafts, need = need, got = free, done = false } end
+            if need then
+                local _, greys, worth = ns.Greys() -- step 28: what the Sell greys button at a vendor would free
+                O[#O + 1] = { kind = "space", spell = s.spell, crafts = s.crafts, need = need, got = free, done = false, greys = greys, greyWorth = worth }
+            end
         end
         local f = feeds[s.spell]; feeds[s.spell] = nil
         O[#O + 1] = { kind = "craft", spell = s.spell, need = s.to, got = math.min(skill, s.to), done = skill >= s.to, crafts = s.crafts,
                       feeds = f and f.n, feedFor = f and f.uses, useN = f and f.useN, makes = f and s.crafts * (ns.RECIPES[s.spell][3] or 1),
-                      buyAt = buyAt[s.spell] and buyAt[s.spell] > skill and buyAt[s.spell] or nil }
-        do -- the average crafts from here to the step's end (no luck margin: you look again after them)
+                      buyAt = buyAt[s.spell] and buyAt[s.spell] > skill and buyAt[s.spell] or nil,
+                      over = s.over or nil, overN = s.over and s.crafts or nil } -- O1: "Keep crafting X: 3 left, ~1 point"
+        if s.over then createCount(O[#O], s.crafts, si, 0) -- the leftovers are the whole over-step: Create All only if it eats no more
+        else -- the average crafts from here to the step's end (no luck margin: you look again after them)
             local r, mean = ns.RECIPES[s.spell], 0
-            for x = math.max(skill, s.from), s.to - 1 do mean = mean + 1 / math.max(ns.StepChance(r, s.subs, x), 0.05) end
+            for x = math.max(skill, s.from), s.to - 1 do mean = mean + 1 / math.max(ns.StepChance(r, s.subs, x, s.spell), 0.05) end
             createCount(O[#O], math.floor(mean + 0.5), si)
         end
         local slot = skill < s.to and ns.EnchantSlot and ns.EnchantSlot(s.spell)
@@ -507,10 +648,37 @@ buildQuest = function(me)
             O[#O + 1] = { kind = "target", slot = slot, spell = s.spell, need = 1, got = has and 1 or 0, done = has }
         end
     end
+    -- route v2 A3: a recipe item you hold (bags, bank or mail) for a route step this stage's list doesn't buy: "in your bags -
+    -- learn it" before its craft, "learn it at 145" when the skill is not there yet (only up to this stage's end: later ones
+    -- come with their stage), "take it out" from the bank or the mail. One that is not on the route: an optional "learn it or
+    -- sell ~Y" in the sales section.
+    do
+        local onRoute = {}
+        for _, s in ipairs(plan.steps) do onRoute[s.spell] = true end
+        for _, it in ipairs(plan.shopping) do if it.source == "craft" and it.spell then onRoute[it.spell] = true end end
+        for _, ri in ipairs(ns.RecipeItems(plan.line)) do
+            local sp, id = ri[1], ri[2]
+            local r = ns.RECIPES[sp]
+            if not known[sp] and not seen[sp] and owned(id) > 0 then
+                if onRoute[sp] and r[4] <= math.max(q.to, skill) then
+                    seen[sp] = true
+                    O[#O + 1] = { kind = "pattern", id = id, spell = sp, done = false, held = true, at = r[4] > skill and r[4] or nil,
+                                  inBank = (inBags(id) == 0 and have(id) > 0) or nil, inMail = (have(id) == 0 and inMail(id) > 0) or nil }
+                elseif not onRoute[sp] and inBags(id) > 0 then
+                    local each = plan.ctx.sellWhere(id)
+                    each = each or plan.ctx.vendorSell(id) or 0
+                    O[#O + 1] = { kind = "sell", recipeOpt = true, id = id, spell = sp, need = inBags(id), got = 0, each = each, where = "vendor", done = false }
+                end
+            end
+        end
+    end
     -- crafted items in your bags: sell them where they bring more (vendor or auction)
     -- (every recipe of this profession you know or the route uses: finished steps' crafts sit in the bags too - the author)
     local sold = {}
-    for _, it in ipairs(plan.shopping) do if it.source == "craft" then sold[it.id] = true end end -- in-between items: keep them
+    -- in-between items and anything the route or this stage still buys: keep them (sim D6: Light Leather, a starting
+    -- recipe's product, bought for Fine Leather Belts was listed to sell right after the purchase: 45 buy/sell rounds in LW)
+    for _, it in ipairs(plan.shopping) do sold[it.id] = true end
+    for _, it in ipairs(list) do sold[it.id] = true end
     -- tools the route still needs (enchanting rods, the Philosopher's Stone): never "sell" them (simulation: enchanting
     -- sold its rod, bought it again, forever - stuck at 260)
     for _, s in ipairs(plan.steps) do for _, t in ipairs(ns.ToolItems and ns.ToolItems(s.spell) or {}) do sold[t] = true end end
@@ -722,13 +890,22 @@ buildQuest = function(me)
     -- current row, even short of bag room (the "space" row says to free slots; UI.lua opens the section then)
     q.bagsShort = short
     RANK.sell = 13
-    local isCapital = ns.CAPITALS and ns.CAPITALS[me.faction or ns.Faction()] and ns.CAPITALS[me.faction or ns.Faction()][zone]
-    local function here(o)
+    local capsHere = ns.CAPITALS and ns.CAPITALS[me.faction or ns.Faction()] or {}
+    local isCapital = capsHere[zone]
+    local function hereIn(o, z, capital)
         if o.kind == "space" then return 0 end -- your bags: anywhere
         if o.kind == "pattern" then o = { kind = o.fromAH and "ah" or "vendor", npc = o.from } end -- learnt where it's bought
-        if o.kind == "mail" or o.kind == "ah" then return isCapital and 0 or 1 end
-        if o.npc then return (o.npc.zone == zone or (o.npc.any and isCapital)) and 0 or 1 end
+        if o.kind == "mail" or o.kind == "ah" then return capital and 0 or 1 end
+        if o.npc then return (o.npc.zone == z or (o.npc.any and capital)) and 0 or 1 end
         return 1
+    end
+    -- route v2 U2/S19: the row order keeps the zone the stage began in (its record's zone); arriving somewhere else only
+    -- relabels that place's rows "here" in place (o.hereNow), nothing moves above the current row
+    local qr = not me.skill and type(CraftPathCharDB.quest) == "table" and CraftPathCharDB.quest[plan.line]
+    local orderZone = type(qr) == "table" and qr.zone and (qr.from or 0) <= skill and skill < (qr.to or 0) and qr.zone or zone
+    local function here(o) return hereIn(o, orderZone, capsHere[orderZone]) end
+    for _, o in ipairs(O) do
+        if not o.done and o.kind ~= "space" and o.kind ~= "sell" and (o.npc or o.from or o.kind == "ah" or o.kind == "mail") and hereIn(o, zone, isCapital) == 0 then o.hereNow = true end
     end
     -- route order inside each group (crafting by step, errands by step then kind): each row
     -- belongs to the first stage step that uses it (its recipe, pattern or material; in-between items: their materials too)
@@ -752,14 +929,24 @@ buildQuest = function(me)
     end
     -- the whole stage's errands first, the ones in this town before the trip (the author: shop once, then craft without leaving):
     -- errands here -> errands elsewhere -> crafting (paced makes with it) by step -> top-ups -> hand-ins -> sales
+    for _, o in ipairs(O) do -- O6 (C18): a portion row names the most valuable sale you hold that covers the gap, else nothing
+        if o.portion then
+            for _, x in ipairs(O) do
+                if x.kind == "sell" and (x.each or 0) * (x.need or 0) >= o.portion.gap and (not o.portion.sell or x.each * x.need > o.portion.sellV) then
+                    o.portion.sell, o.portion.sellV = x.id, x.each * x.need
+                end
+            end
+        end
+    end
     for i, o in ipairs(O) do
-        local later = o.kind == "learn" and o.at -- not learnable yet: right before its own craft row, not with the errands
+        local later = o.kind == "learn" and o.at and not o.trip -- not learnable yet: right before its own craft row, not with the errands (the far trainer's: in his group)
         o.order = i; o.st = stepIdx(o); o.rk = (o.kind == "rank" and o.special and o.special.kind == "quest") and 4.5 or o.topUp and RANK.craft + 0.5 or later and RANK.craft - 0.5 or RANK[o.kind] -- a rank quest: after its shopping
         o.grp = o.ended and 0 or o.kind == "sell" and 6 or (o.kind == "turnin" or o.kind == "collect") and 5 or o.topUp and 4
             or (o.kind == "craft" or o.kind == "make" or later) and 3 or here(o) + 1
         -- at the cap the rank blocks every point (the author, Alchemy 225/225): buy here -> learn it (here: after this town's
         -- errands; elsewhere: the first row of the trip) -> craft
         if o.kind == "rank" and not o.special and cap > 0 and skill >= cap then o.st, o.rk = here(o) == 0 and #seg + 2 or 0, 9 end
+        if o.leaveFrom and o.grp == 2 and not (o.npc and farT and o.npc.zone == farT[3]) then o.st = -1 end -- another town's buy before the far trip
     end
     table.sort(O, function(a, b)
         if a.grp ~= b.grp then return a.grp < b.grp end
@@ -771,7 +958,31 @@ buildQuest = function(me)
     -- row shown above its new pattern buy sent the simulation to craft an unlearned recipe)
     for _, o in ipairs(rec and O or {}) do o.late = o.kind ~= "rank" and not seen[o.kind .. ":" .. tostring(o.id or o.spell)] and 1 or 0 end -- the rank keeps its work place
     for _, o in ipairs(O) do -- the rank's trainer in another zone: shop here first, then the trip (UI hint)
-        if o.kind == "rank" and not o.special and not o.done and o.npc and cap > 0 and skill >= cap and here(o) == 1 then q.rankTrip = { npc = o.npc, cap = o.cap } end
+        if o.kind == "rank" and not o.special and not o.done and o.npc and cap > 0 and skill >= cap and hereIn(o, zone, isCapital) == 1 then q.rankTrip = { npc = o.npc, cap = o.cap } end
+    end
+    -- errands in a far zone (T5): shop here first, then one trip through the zones in row order, learn and craft there, back
+    -- to the trip's capital (or here)
+    local tz, farTrip, back = {}, false, nil
+    for _, o in ipairs(q.rankTrip and {} or O) do
+        local p = o.npc or o.from
+        local z = o.grp == 2 and not o.done and p and p.zone
+        if z and z ~= zone and z ~= "any capital" and not tz[z] then
+            tz[z], tz[#tz + 1] = true, z
+            if caps0[z] then back = back or z else farTrip = true end
+            for _, m in ipairs(ns.TripMates(z)) do if caps0[m] then back = back or m end end -- the capital next to it
+        end
+    end
+    if farTrip then q.trip = { zones = { unpack(tz) }, back = back or zone }; ns.StageTour(q, plan.line, zone, me) end
+    if q.trip and q.trip.pos then -- U2/T10: another town's purchases in tour order; they swap among their own slots only, so
+        -- every learn / rank / craft row keeps its place after what it needs (T9: buy before consume)
+        local pos, slots, rows = q.trip.pos, {}, {}
+        for i, o in ipairs(O) do
+            local p = o.grp == 2 and (o.kind == "vendor" or o.kind == "ah" or o.kind == "pattern") and (o.npc or o.from)
+            if p and pos[p.zone] then slots[#slots + 1] = i; rows[#rows + 1] = o; o.tz = pos[p.zone] end
+        end
+        table.sort(rows, function(a, b) if a.tz ~= b.tz then return a.tz < b.tz end return a.norm < b.norm end)
+        for k, i in ipairs(slots) do O[i] = rows[k] end
+        for i, o in ipairs(O) do o.norm = i end
     end
     -- rule 13: a row that turns up mid-stage goes below the rows already shown (a fresh list has none: all in work order)
     if rec then table.sort(O, function(a, b) if a.memo ~= b.memo then return (a.memo or math.huge) < (b.memo or math.huge) end
@@ -876,6 +1087,11 @@ buildQuest = function(me)
     -- vendor in another zone this quest already sends you to gets the later stages' goods from that zone as well
     local trip = {}
     for i, o in ipairs(O) do if o.kind == "vendor" and o.npc and o.npc.zone and o.npc.zone ~= zone then trip[o.npc.zone] = trip[o.npc.zone] or i end end
+    local mates = {} -- a far trip passes its neighbours too (T5: Tarren Mill and Hammerfall on one trip)
+    for z, i in pairs(trip) do
+        for _, m in ipairs(caps0[z] and {} or ns.TripMates(z)) do if m ~= zone and not trip[m] then mates[m] = i end end
+    end
+    for m, i in pairs(mates) do trip[m] = i end
     local side = me.faction or ns.Faction()
     local function soldIn(id, z) -- a vendor of this item (your side) in zone z
         local v = ns.VENDOR_MATS and ns.VENDOR_MATS[id]
@@ -899,9 +1115,18 @@ buildQuest = function(me)
                 if id then npc, pl = soldIn(id, zone) end -- (an "a and f()" keeps only f's first value)
                 if npc and not have[id] and owned(id) == 0 then
                     have[id] = true; last = last + 1
-                    table.insert(O, last, { kind = "vendor", id = id, need = 1, got = 0, done = false, recipe = true, aheadFrom = f.from, aheadTo = f.to,
-                                            npc = { name = pl[1], zone = pl[2], x = pl[3], y = pl[4] } })
-                    for z, k in pairs(trip) do if k >= last then trip[z] = k + 1 end end
+                    -- route v2 A1: certain = inside the committed scope, or cheap (<= 1g and <= 5% of this stage's estimate);
+                    -- else an optional row (× skips it)
+                    local cm = CraftPathCharDB.route and CraftPathCharDB.route[plan.line] and CraftPathCharDB.route[plan.line].committed
+                    local price = plan.ctx.buy and plan.ctx.buy(id) or 0
+                    local sure = (type(cm) == "table" and f.from < (cm["until"] or 0)) or (price <= 10000 and price <= 0.05 * math.max(q.estimate or 0, 1))
+                    if not sure and (CraftPathCharDB.skip or {})["vendor:" .. id] then -- skipped optional: hidden like the others
+                        last = last - 1; q.skipped = (q.skipped or 0) + 1
+                    else
+                        table.insert(O, last, { kind = "vendor", id = id, need = 1, got = 0, done = false, recipe = true, aheadFrom = f.from, aheadTo = f.to,
+                                                forLater = l.spell, optional = not sure or nil, npc = { name = pl[1], zone = pl[2], x = pl[3], y = pl[4] } })
+                        for z, k in pairs(trip) do if k >= last then trip[z] = k + 1 end end
+                    end
                 end
             end
         end
@@ -1029,12 +1254,12 @@ buildQuest = function(me)
     for _, o in ipairs(O) do work[#work + 1] = o end
     table.sort(work, function(a, b) return (a.norm or 0) < (b.norm or 0) end)
     for _, o in ipairs(work) do
-        if not o.done and o.kind ~= "collect" and o.kind ~= "sell" and o.kind ~= "turnin" and not (o.kind == "learn" and o.at) then o.isNext = true; q.nextObj = o; break end
+        if not o.done and o.kind ~= "collect" and o.kind ~= "sell" and o.kind ~= "turnin" and not o.optional and not ((o.kind == "learn" or o.kind == "pattern") and o.at) then o.isNext = true; q.nextObj = o; break end
     end
     local open = 0
     local total = 0
     for _, o in ipairs(O) do -- "on the way" and "sell" aren't this stage's must-do work (they'd keep the tracker up forever)
-        if o.kind ~= "collect" and o.kind ~= "sell" and o.kind ~= "turnin" then total = total + 1; if not o.done then open = open + 1 end end
+        if o.kind ~= "collect" and o.kind ~= "sell" and o.kind ~= "turnin" and not o.optional then total = total + 1; if not o.done then open = open + 1 end end
     end
     q.open, q.total = open, total
     -- cooldown crafts your skill now reaches (Cooldowns.lua): kept apart from the objectives, shown under them, never the route
@@ -1075,6 +1300,7 @@ function ns.QuestTrack(q)
         if ns.OnQuestDone then pcall(ns.OnQuestDone, CraftPathCharDB.questLast) end
         cur = nil
     end
+    local prevRec = all[q.line] -- (the finished stage's record: its stage borders carry over)
     if not cur then
         all[q.line] = { from = q.from, to = q.to, money0 = purse, spend0 = ledger, spent = 0, estimate = q.estimate, ownedValue = q.ownedValue, t = time() }
     elseif q.to > (cur.to or 0) then
@@ -1083,4 +1309,192 @@ function ns.QuestTrack(q)
     local rec = all[q.line] -- own farm: the trip's end, fixed when it starts (buildQuest keeps it)
     if not CraftPathCharDB.farm then rec.farmTo = nil
     elseif not rec.farmTo or (ns.state.skill or 0) >= rec.farmTo then rec.farmTo = q.to end
+    ns.QuestStamp(q, rec, not cur, cur == nil and type(prevRec) == "table" and prevRec or nil)
+end
+-- route v2 U1/U2/S17 bookkeeping on the stage record: when each row got done (0 = it was done when the stage began: "already
+-- had"), the zone the stage's row order was made in (arriving elsewhere relabels rows, never moves them), and the stage
+-- borders cut at the plan version that built them (stage numbers stay until the next breakpoint)
+-- route v2 A3: this profession's recipe items { {spell, item}, ... }, built once per line
+ns.recipeItemsOf = ns.recipeItemsOf or {}
+function ns.RecipeItems(line)
+    local t = ns.recipeItemsOf[line]
+    if t then return t end
+    t = {}
+    for sp, r in pairs(ns.RECIPES) do if r[1] == line and r[8] == "i" and type(r[9]) == "number" and r[9] > 0 then t[#t + 1] = { sp, r[9] } end end
+    table.sort(t, function(a, b) return a[1] < b[1] end) -- same order every time (13.4.9)
+    ns.recipeItemsOf[line] = t
+    return t
+end
+-- route v2 step 26: the next useful item in your bags for the item button (ProfOpen.lua), first match wins: (1) the recipe
+-- item of a route recipe you can learn now, (2) a Craftsman's Writ whose order isn't open or done today, then a sealed writ,
+-- (3) a Waylaid Crate whose bundle is complete in the bags (only if the game calls the crate usable). Returns item, kind,
+-- detail (the spell / the bundle). Candidates go in a fixed order (K3), never pairs() order
+function ns.NextItem()
+    local plan, line = ns.plan, ns.state.line
+    if plan and line and plan.line == line then
+        local known, skill, route = CraftPathCharDB.known or {}, ns.state.skill or 0, {}
+        for _, s in ipairs(plan.steps or {}) do route[s.spell] = true end
+        for _, it in ipairs(plan.shopping or {}) do if it.source == "craft" and it.spell then route[it.spell] = true end end
+        for _, ri in ipairs(ns.RecipeItems(line)) do
+            local sp, id = ri[1], ri[2]
+            if route[sp] and not known[sp] and ns.InBags(id) > 0 and ns.LearnReq(sp, ns.RECIPES[sp]) <= skill then return id, "learn", sp end
+        end
+    end
+    local log = C_QuestLog or {}
+    local writs = {}
+    for _, w in pairs(ns.WRITS or {}) do writs[#writs + 1] = w end
+    table.sort(writs, function(a, b) return a[1] < b[1] end)
+    for _, w in ipairs(writs) do
+        local open = w.quest and ((log.IsOnQuest and safe(log.IsOnQuest, w.quest)) or (log.IsQuestFlaggedCompleted and safe(log.IsQuestFlaggedCompleted, w.quest)))
+        if not open and ns.InBags(w[1]) > 0 then return w[1], "writ" end
+    end
+    local sealed = {}
+    for id in pairs(ns.SEALED_IDS or {}) do sealed[#sealed + 1] = id end
+    table.sort(sealed)
+    for _, id in ipairs(sealed) do if ns.InBags(id) > 0 then return id, "sealed" end end
+    local usable = C_Item and C_Item.IsUsableItem
+    for _, id in ipairs(ns.CrateIds and ns.CrateIds() or {}) do
+        if ns.InBags(id) > 0 and not (usable and safe(usable, id) == false) then
+            for _, b in ipairs(ns.CrateBundles(id) or {}) do
+                if b.id and ns.InBags(b.id) >= (b.n or 1) then return id, "crate", b end
+            end
+        end
+    end
+end
+function ns.QuestKey(o) return o.kind .. ":" .. tostring(o.id or o.spell or o.cap or "") end
+-- U11 text budget: a row shows at most ROW_CHARS letters, the detail stays in its tooltip. Parts are the pieces QuestText
+-- joins with two spaces; the first always stays (cut at a word with "…" when alone too long), later ones join while they fit
+ns.ROW_CHARS, ns.ROW_MAX, ns.DONE_GRACE = 60, 12, 8
+function ns.PlainLen(s)
+    local p = tostring(s):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    return select(2, p:gsub("[^\128-\191]", "")) -- UTF-8 letters, not bytes (RU/UA)
+end
+function ns.Budget(text, max)
+    max = max or ns.ROW_CHARS
+    if ns.PlainLen(text) <= max then return text, false end
+    local parts = {}
+    for piece in (text .. "  "):gmatch("(.-)  ") do if piece ~= "" then parts[#parts + 1] = piece end end
+    local out = parts[1] or ""
+    if ns.PlainLen(out) > max then
+        local w = {}
+        for word in out:gmatch("%S+") do
+            if ns.PlainLen(table.concat(w, " ") .. " " .. word) > max - 1 then break end
+            w[#w + 1] = word
+        end
+        out = (w[1] and table.concat(w, " ") or out:sub(1, max)) .. "…"
+    end
+    for i = 2, #parts do
+        if ns.PlainLen(out .. "  " .. parts[i]) <= max then out = out .. "  " .. parts[i] end
+    end
+    if out:find("|c", 1, true) then out = out .. "|r" end -- a colour cut open closes here
+    return out, true
+end
+function ns.StageOf(rec, skill)
+    for i, b in ipairs(type(rec) == "table" and type(rec.borders) == "table" and rec.borders or {}) do
+        if skill >= b[1] and (skill < b[2] or (i == #rec.borders and skill == b[2])) then return (rec.base or 1) + i - 1 end
+    end
+end
+function ns.QuestStamp(q, rec, new, prev)
+    local now = time()
+    if new then
+        rec.zone = ns.HereZone and ns.HereZone() or nil
+        if prev then rec.borders, rec.base, rec.bV = prev.borders, prev.base, prev.bV end -- the next stage keeps the numbering
+    end
+    rec.doneAt = type(rec.doneAt) == "table" and rec.doneAt or {}
+    for _, o in ipairs(q.objectives or {}) do
+        if o.kind ~= "sell" and o.kind ~= "collect" then
+            local k = ns.QuestKey(o)
+            if o.done then if rec.doneAt[k] == nil then rec.doneAt[k] = new and 0 or now end else rec.doneAt[k] = nil end
+        end
+    end
+    local pv = ns.PlanV and table.concat(ns.PlanV(), ".") or ""
+    local n = ns.StageOf(rec, q.from)
+    if rec.bV ~= pv or not n then
+        n = n or (prev and ns.StageOf(prev, q.from)) or (rec.base and (rec.base + #(rec.borders or {}))) or 1
+        rec.borders, rec.base, rec.bV = { { rec.from or q.from, math.max(q.to, rec.to or 0) } }, n, pv
+        for _, f in ipairs(q.future or {}) do
+            if f.from >= rec.borders[#rec.borders][2] then rec.borders[#rec.borders + 1] = { f.from, f.to } end
+        end
+    end
+    q.stageN = ns.StageOf(rec, q.from) or n
+end
+
+-- ---------- route v2 U8: one shared hint slot (one optional line at a time) ----------
+-- Candidates by priority: O1's "keep crafting" 3 points before the step's end, "you left <zone> with N errands open", U9
+-- price timing, P8 writ refund. A new hint at most once per HINT_GAP; a hint still true stays; none while paused (PS1),
+-- on a flight (PS2) or crafting (PS3). Never changes the route. Not here: "you'd be back for N more" at the AH (needs the
+-- P4 short probability per row) and learn-ahead at a trainer (A1/A2 rows show it already).
+ns.HINT_GAP, ns.PRICE_HI, ns.PRICE_LO, ns.PRICE_OBS = 600, 1.20, 0.85, 5
+-- U9: your own median of an item over the last 7 days (CraftPathDB.priceHist[id] = ring of { price, time }); nil under PRICE_OBS
+function ns.PriceMedian(id, now)
+    local h = CraftPathDB and CraftPathDB.priceHist and CraftPathDB.priceHist[id]
+    local v = {}
+    for _, e in ipairs(type(h) == "table" and h or {}) do if (now or time()) - e[2] <= 7 * 86400 then v[#v + 1] = e[1] end end
+    if #v < ns.PRICE_OBS then return nil end
+    table.sort(v)
+    return #v % 2 == 1 and v[(#v + 1) / 2] or (v[#v / 2] + v[#v / 2 + 1]) / 2
+end
+local function hintCandidates(q, plan)
+    local out, skill = {}, math.max(1, q.from or 1)
+    local st = plan.steps and plan.steps[1]
+    local r = st and ns.RECIPES[st.spell]
+    if r and #r[10] > 0 and not st.over and skill < st.to and skill >= st.to - 3 then -- O1 pre-hint
+        local can = math.huge
+        for i = 1, #r[10], 2 do can = math.min(can, math.floor(ns.InBags(r[10][i]) / r[10][i + 1])) end
+        local mean = 0
+        for x = skill, st.to - 1 do mean = mean + 1 / math.max(ns.StepChance(r, st.subs, x, st.spell), 0.05) end
+        local k = can - math.ceil(mean - 1e-9)
+        if k >= 1 then out[#out + 1] = { key = "over:" .. st.spell .. ":" .. st.to, text = string.format(ns.Tr("End of %s: ~%d crafts left over - keep crafting"), ns.SpellName(st.spell) or (ns.ItemName and ns.ItemName(r[2])) or tostring(st.spell), k) } end
+    end
+    local here, rec, now = ns.HereZone(), CraftPathCharDB, time()
+    if here ~= "" and here ~= rec.hintNow then -- a zone change: remember the zone you left, for HINT_GAP
+        if rec.hintNow then rec.hintLeft = { zone = rec.hintNow, at = now } end
+        rec.hintNow = here
+    end
+    local left = type(rec.hintLeft) == "table" and now - (rec.hintLeft.at or 0) < ns.HINT_GAP and rec.hintLeft.zone
+    if left and left ~= here then -- left a zone with open errands there
+        local n = 0
+        for _, o in ipairs(q.objectives or {}) do if not o.done and not o.optional and o.npc and o.npc.zone == left then n = n + 1 end end
+        if n > 0 then out[#out + 1] = { key = "left:" .. left, text = string.format(ns.Tr("You left %s with %d errands open"), ns.ZoneName and ns.ZoneName(left) or left, n) } end
+    end
+    local spend, usual = 0, 0 -- U9: this stage's auction buys at today's prices against your own 7-day median
+    for _, o in ipairs(q.objectives or {}) do
+        if o.kind == "ah" and not o.done and (o.need or 0) > (o.got or 0) then
+            local s, med = CraftPathDB.scanned[o.id], ns.PriceMedian(o.id)
+            if med and type(s) == "table" and s[1] then local n = o.need - (o.got or 0); spend, usual = spend + n * s[1], usual + n * med end
+        end
+    end
+    if usual > 0 and spend >= ns.PRICE_HI * usual then
+        out[#out + 1] = { key = "priceHi", text = string.format(ns.Tr("Prices %d%% above your usual: buy later if you can"), math.floor(100 * (spend / usual - 1) + 0.5)) }
+    elseif usual > 0 and spend <= ns.PRICE_LO * usual then
+        out[#out + 1] = { key = "priceLo", text = string.format(ns.Tr("Prices %d%% below your usual: a good time to buy"), math.floor(100 * (1 - spend / usual) + 0.5)) }
+    end
+    for _, w in ipairs(ns.OrderList and ns.OrderList() or {}) do -- P8: a held writ order the route's step makes anyway
+        for _, s in ipairs(plan.steps or {}) do
+            local rr = ns.RECIPES[s.spell]
+            if s.from < (q.to or 0) and rr and rr[2] == w[2] then
+                out[#out + 1] = { key = "writ:" .. w[1], text = string.format(ns.Tr("Writ order: %s is on your route, craft fills it"), ns.ItemName and ns.ItemName(w[2]) or tostring(w[2])) }
+                break
+            end
+        end
+    end
+    return out
+end
+-- the hint to show now, or nil; rec = CraftPathCharDB.hint { key, at }
+function ns.HintSlot(q)
+    local plan = ns.plan
+    if not (q and plan and plan.line == q.line) then return nil end
+    if ns.Paused() then return nil end -- PS1
+    local okT, taxi = pcall(UnitOnTaxi, "player")
+    if okT and taxi == true then return nil end -- PS2
+    local okC, cast = pcall(UnitCastingInfo, "player")
+    if okC and cast ~= nil and not (ns.Secret and ns.Secret(cast)) then return nil end -- PS3
+    local ok, list = pcall(hintCandidates, q, plan)
+    if not ok then if ns.LogError then ns.LogError("hint", list) end return nil end
+    local cur, now = CraftPathCharDB.hint, time()
+    if type(cur) == "table" then for _, h in ipairs(list) do if h.key == cur.key then return h end end end -- still true: it stays
+    local h = list[1]
+    if not h or (type(cur) == "table" and now - (cur.at or 0) < ns.HINT_GAP) then return nil end
+    CraftPathCharDB.hint = { key = h.key, at = now }
+    return h
 end

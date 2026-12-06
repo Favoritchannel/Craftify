@@ -21,19 +21,19 @@ function ns.DisenchantPoints(skill, n) -- expected points from n disenchants
     for _ = 1, n do s = s + ns.DisenchantChance(s) end
     return s - skill
 end
--- what one green gives (classic disenchant bands): armour 75% dust / 20% essence / 5% shard, weapons swap
+-- what one green gives (classic disenchant bands): { max item level, dust, its average count, essence, its average count }
+-- chances: armour 75% dust / 20% essence / 5% shard, weapons 20 / 75 / 5; up to 15 no shard (armour 80/20, weapons 20/80);
+-- armour 21-25 is the odd one: 75 / 15 / 10. Averages: 1-2 = 1.5, 2-3 = 2.5, 2-5 = 3.5, 4-6 = 5.
 local BANDS = {
     { 15, 10940, 1.5, 10938, 1.5 }, { 20, 10940, 2.5, 10939, 1.5 }, { 25, 10940, 5, 10998, 1.5 }, { 30, 11083, 1.5, 11082, 1.5 },
     { 35, 11083, 3.5, 11134, 1.5 }, { 40, 11137, 1.5, 11135, 1.5 }, { 45, 11137, 3.5, 11174, 1.5 }, { 50, 11176, 1.5, 11175, 1.5 },
-    { 55, 11176, 3.5, 16202, 1.5 }, { 65, 16204, 1.5, 16203, 1.5 },
+    { 55, 11176, 3.5, 16202, 1.5 }, { 60, 16204, 1.5, 16203, 1.5 }, { 65, 16204, 3.5, 16203, 2.5 },
 }
-function ns.DisenchantYield(ilvl, weapon)
-    for _, b in ipairs(BANDS) do
-        if ilvl <= b[1] then
-            local dust = weapon and 0.2 or (ilvl <= 15 and 0.8 or 0.75) -- 5-15 armour: 80/20, no shard (veteran QA)
-            return b[2], b[3] * dust, b[4], b[5] * (weapon and 0.75 or 0.2)
-        end
-    end
+local function chances(ilvl, weapon) -- dust, essence, shard
+    if ilvl <= 15 then if weapon then return 0.2, 0.8, 0 end return 0.8, 0.2, 0 end
+    if weapon then return 0.2, 0.75, 0.05 end
+    if ilvl > 20 and ilvl <= 25 then return 0.75, 0.15, 0.1 end
+    return 0.75, 0.2, 0.05
 end
 
 -- can this item be disenchanted? The game says so in its tooltip ("Cannot be disenchanted": enchanters' wands, the author saw it).
@@ -92,26 +92,41 @@ function ns.DisenchantCandidates(skill)
     return out
 end
 
--- a green's tooltip, when you know Enchanting: what a disenchant gives you (skill and materials) or the skill it needs
+-- an item's auction price: the plan's prices (your check, Auctionator, else the snapshot), else the snapshot alone
+local function ahPrice(id)
+    local c = ns.plan and ns.plan.ctx
+    local p = c and c.auctionPrice and c.auctionPrice(id)
+    if type(p) ~= "number" or p <= 0 then local it = ns.ITEMS[id]; p = it and it[3] > 0 and it[3] or nil end
+    return p
+end
+-- the item tooltip (characters with Enchanting; the others with the setting "Disenchant info without Enchanting"): every outcome with its chance, count and unit
+-- price (auction, else vendor), what a disenchant is worth on average against the vendor and the auction, the skill it
+-- needs and whether you can now. Lines only, through AddLine / AddDoubleLine.
 function ns.DisenchantTip(tt, id)
+    if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
     local skill = ns.Skill and ns.Skill(333) or 0
-    if not id or skill <= 0 then return end
-    local _, quality, ilvl, classID = info(id)
+    if skill <= 0 and not (CraftPathDB and CraftPathDB.deTipsAll) then return end -- the author 12-06: Enchanting = always; others: the setting
+    local _, quality, ilvl, classID, sell = info(id)
     if not ((quality == 2 or quality == 3) and (classID == 2 or classID == 4) and type(ilvl) == "number") then return end
     if not ns.CanDisenchant(id) then return end -- the game says it can't be (the wands)
     local need = ns.DisenchantNeed(ilvl)
-    if skill < need then
-        tt:AddLine(string.format(ns.Tr("Craftify: disenchant from Enchanting %d"), need), 0.6, 0.6, 0.6)
-        return
+    local can = skill >= need
+    local state = skill <= 0 and ns.Tr("you don't know Enchanting") or can and ns.Tr("you can") or string.format(ns.Tr("you have %d"), skill)
+    tt:AddDoubleLine(string.format(ns.Tr("Craftify: disenchant (Enchanting %d)"), need), state, 0.4, 1, 0.45, can and 0.4 or 1, can and 1 or 0.45, can and 0.45 or 0.4)
+    local ev = 0
+    for _, o in ipairs(ns.DEOutcomes(ilvl, classID == 2, quality) or {}) do -- "75% Strange Dust ×4-6" (the author: show the chance)
+        local it = ns.ITEMS[o[1]]
+        local unit = ahPrice(o[1]) or (it and it[2]) or 0
+        ev = ev + o[2] * o[3] * unit
+        tt:AddDoubleLine(string.format("  %d%% %s ×%s", math.floor(o[2] * 100 + 0.5), ns.ItemName and ns.ItemName(o[1]) or tostring(o[1]), ns.DERange(o[3])),
+            unit > 0 and string.format(ns.Tr("%s each"), ns.Money(unit)) or "?", 0.85, 0.85, 0.85, 1, 1, 1)
     end
-    local parts = {}
-    for _, o in ipairs(ns.DEOutcomes(ilvl, classID == 2, quality) or {}) do -- "75% Lesser Magic Essence x1-2" (the author: show the chance)
-        parts[#parts + 1] = string.format("%d%% %s ×%s", math.floor(o[2] * 100 + 0.5), ns.ItemName and ns.ItemName(o[1]) or o[1], ns.DERange(o[3]))
-    end
-    local ch = math.floor(ns.DisenchantChance(skill) * 100 + 0.5)
-    local mats = table.concat(parts, ", ")
-    if ch > 0 then tt:AddLine(string.format(ns.Tr("Craftify: disenchant it: +1 Enchanting (chance %d%%), gives %s"), ch, mats), 0.4, 1, 0.45, true)
-    else tt:AddLine(string.format(ns.Tr("Craftify: disenchant gives %s (no skill from 60)"), mats), 0.4, 1, 0.45, true) end
+    tt:AddDoubleLine("  " .. ns.Tr("Disenchant, on average ~"), ns.Money(ev), 1, 0.82, 0, 1, 1, 1)
+    if (sell or 0) > 0 then tt:AddDoubleLine("  " .. ns.Tr("Sell to a vendor"), ns.Money(sell), 1, 0.82, 0, 1, 1, 1) end
+    local ah = ahPrice(id)
+    if ah then tt:AddDoubleLine("  " .. ns.Tr("Auction"), ns.Money(ah), 1, 0.82, 0, 1, 1, 1) end
+    local ch = can and math.floor(ns.DisenchantChance(skill) * 100 + 0.5) or 0
+    if ch > 0 then tt:AddLine("  " .. string.format(ns.Tr("+1 Enchanting (chance %d%%)"), ch), 0.4, 1, 0.45) end
 end
 
 assert(ns.DisenchantChance(5) == 1 and ns.DisenchantChance(40) == 0.5 and ns.DisenchantChance(60) == 0)
@@ -141,11 +156,10 @@ end
 
 -- the rule above 20 ("less and less often until 60") is confirmed in game: the author levelled Enchanting to 60 by disenchanting
 -- the cheapest greens (2026-12-03), so it is planned from the start
-local function yieldValue(row, matValue)
-    if row.q == 3 then return matValue(row.shard) or 0 end -- a blue: one shard
-    local dust, dn, ess, en = ns.DisenchantYield(row.ilvl, row.weapon)
-    if not dust then return 0 end
-    return dn * (matValue(dust) or 0) + en * (matValue(ess) or 0) + (row.ilvl > 15 and 0.05 * (matValue(row.shard) or 0) or 0)
+local function yieldValue(row, matValue) -- the average worth of one disenchant (ns.DEOutcomes below)
+    local v = 0
+    for _, o in ipairs(ns.DEOutcomes(row.ilvl, row.weapon, row.q) or {}) do v = v + o[2] * o[3] * (matValue(o[1]) or 0) end
+    return v
 end
 -- the band's items at today's prices, least loss first (price minus what its dust is worth); price(id) = live price or nil
 -- (then the bundled snapshot); vendorOnly: the "vendor only" setting - dust counts only at the vendor's price
@@ -348,7 +362,7 @@ function ns.DEValueOf(id)
     if not ns.CanDisenchant(id) or (ns.DE_NEVER and ns.DE_NEVER[id]) then return nil end
     local _, q, ilvl, classID = info(id)
     if not ((q == 2 or q == 3) and (classID == 2 or classID == 4) and type(ilvl) == "number") then return nil end
-    local row = { ilvl = ilvl, weapon = classID == 2, q = q, shard = ilvl <= 25 and 10978 or 11084 }
+    local row = { ilvl = ilvl, weapon = classID == 2, q = q }
     return yieldValue(row, function(m) local it = ns.ITEMS[m]; return it and it[3] > 0 and it[3] * 0.9 or 0 end), ns.DisenchantNeed(ilvl)
 end
 -- what disenchanting low greens makes (the leftovers the quest says to sell when the route doesn't use them)
@@ -361,22 +375,25 @@ function ns.DEOutcomes(ilvl, weapon, quality)
     if quality == 3 then return { { shardOf(ilvl), 1, 1 } } end
     for _, b in ipairs(BANDS) do
         if ilvl <= b[1] then
-            local pd = weapon and 0.2 or (ilvl <= 15 and 0.8 or 0.75)
-            local pe = weapon and 0.75 or 0.2
+            local pd, pe, ps = chances(ilvl, weapon)
             local out = { { b[2], pd, b[3] }, { b[4], pe, b[5] } }
-            if ilvl > 15 then out[3] = { shardOf(ilvl), 0.05, 1 } end
+            if ps > 0 then out[3] = { shardOf(ilvl), ps, 1 } end
             table.sort(out, function(a, c) return a[2] > c[2] end)
             return out
         end
     end
 end
-local function range(avg) -- 1.5 -> "1-2", 2.5 -> "2-3", 5 -> "4-6"
-    if avg <= 1 then return "1" end
-    local lo, hi = math.floor(avg - (avg >= 4 and 1 or 0.5) + 0.5), math.ceil(avg + (avg >= 4 and 1 or 0.5) - 0.5)
-    return lo .. "-" .. hi
-end
+local RANGES = { [1.5] = "1-2", [2.5] = "2-3", [3.5] = "2-5", [5] = "4-6" } -- the averages BANDS uses
+local function range(avg) return avg <= 1 and "1" or RANGES[avg] or string.format("~%.1f", avg) end
 ns.DERange = range
-assert(range(1.5) == "1-2" and range(2.5) == "2-3" and range(5) == "4-6")
+assert(range(1.5) == "1-2" and range(2.5) == "2-3" and range(3.5) == "2-5" and range(5) == "4-6")
+for _, b in ipairs(BANDS) do -- every band's chances sum to 100%, armour and weapons
+    for _, w in ipairs({ false, true }) do
+        local s = 0
+        for _, o in ipairs(ns.DEOutcomes(b[1], w, 2)) do s = s + o[2] end
+        assert(math.abs(s - 1) < 1e-9, "disenchant chances of band " .. b[1])
+    end
+end
 -- an item from the disenchant list: its item level and whether it is a weapon (for crafted wands, offline too)
 local deInfo
 function ns.DEInfoOf(id)

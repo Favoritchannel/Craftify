@@ -1,0 +1,35 @@
+Craftify (CraftPath)
+Copyright (c) 2026 Favoritchannel.
+
+Licences
+- Code. The add-on's own code (every .lua file except Data_*.lua) and the art made for it are under the MIT License
+  (LICENSE-MIT.txt). The source repository holds only this code, the tests and the tools, and is MIT.
+- This release package. It also contains the data files (Data_*.lua), generated from the VMaNGOS world database, which
+  is GPL-2.0. So the package as a whole is distributed under the GNU General Public License, version 2 only (LICENSE).
+  MIT code may be combined with GPL-2.0 data; the MIT code on its own stays reusable under MIT.
+  This program is distributed WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+  FOR A PARTICULAR PURPOSE.
+
+Data sources
+- VMaNGOS world database (https://github.com/vmangos/core), GPL-2.0. Snapshot: Development Database Snapshot
+  (2026-12-03), commit 52896ed. Used for: drop chances, farm sources and spawns, fishing catches and pools, trainers
+  and what they teach, vendor goods and base prices, flight paths, classic recipe data (reagents, skill thresholds,
+  tools, cooldowns), reputation quests, disenchant candidates. Map positions ship as VMaNGOS world coordinates; the
+  add-on turns them into map coordinates in the game client. The Data_*.lua files that use it say so in their header.
+- LibCrafts-1.0, Vanilla data (https://github.com/refaim/LibCrafts-1.0), MIT License, Copyright (c) 2024 Roman
+  Kharitonov (see LICENSE-LibCrafts.txt). Used for: classic recipe products, reagents, learn skills and recipe items.
+- The game itself: what Craftify's collector reads from the windows a player opens (profession, trainer, merchant,
+  loot, flight map), the game's own recipe source texts, and the player's own measured casts, colours and sales. Each
+  player's add-on keeps learning from their own game; nothing leaves their WTF folder.
+- Game-rule derivations, documented in the generator tools (e.g. yellow skill midway between learn and grey when the
+  game's table is not known).
+
+Optional integration
+- Auctionator: when the player has it installed, the add-on reads its auction prices through its public API and can
+  create a shopping list in it. No Auctionator code is included.
+
+Third-party content
+- PT Sans and Philosopher fonts (media/fonts): SIL Open Font License 1.1, see OFL-*.txt.
+
+World of Warcraft and Blizzard Entertainment are trademarks or registered trademarks of Blizzard Entertainment, Inc.
+Craftify is a fan project, not affiliated with or endorsed by Blizzard Entertainment.

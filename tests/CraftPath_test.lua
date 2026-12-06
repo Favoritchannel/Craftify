@@ -3,7 +3,7 @@ setfenv(1, _G)
 local ns = {}
 CraftPathNS = ns
 local dir = "CraftPath/"
-for _, f in ipairs({ "Data_Recipes.lua", "Data_FactionRecipes.lua", "Data_Sources.lua", "Data_Items.lua", "Data_Drops.lua", "Plan.lua", "Prices.lua" }) do
+for _, f in ipairs({ "Data_Recipes.lua", "Data_FactionRecipes.lua", "Data_Items.lua", "Data_Drops.lua", "Plan.lua", "Prices.lua" }) do
     local chunk = assert(loadfile(dir .. f))
     chunk("CraftPath", ns)
 end
@@ -22,6 +22,10 @@ for i = 1, 19 do ns.ChanceLearn(r, 55, 56) end
 check(math.abs(ns.Chance(r, 55) - half) < 1e-9, "chance learning: under 20 crafts in a band the prior stands")
 for i = 1, 11 do ns.ChanceLearn(r, 55, 56) end
 ns.ChanceLearn(r, 10, 11); ns.ChanceLearn(r, 70, 70); ns.ChanceLearn(r, 55, 1) -- orange, grey, a reset: not counted
+-- route v2 K7 (chanceV): the planner keeps the frozen factors until a breakpoint merges what was learned
+check(math.abs(ns.Chance(r, 55) - half) < 1e-9, "chance learning waits for the next breakpoint (frozen factors)")
+ns.ChanceMerge()
+check(CraftPathDB.chanceFrozen and CraftPathDB.chanceFrozen[197], "the merged factors are saved (a /reload reads the same ones)")
 local o = CraftPathDB.chanceObs[197][math.floor(half * 10)]
 local learned = ns.Chance(r, 55)
 local other = { 171, 1, 1, 1, 40, 55, 70, "s", 0, {} }
@@ -68,7 +72,7 @@ do
             if st.learn > 0 and span >= 5 and span < 8 and ns.Chance(pr, st.from) >= 0.4 then
                 local n = 0
                 for x = st.from, st.to - 1 do local ch = ns.Chance(pr, x); n = ch > 0 and n + 1 / ch or math.huge end
-                if n <= st.crafts * 1.3 then bad[#bad + 1] = line .. ":" .. st.spell .. "@" .. st.from end
+                if n <= (st.mean or st.crafts) * 1.3 then bad[#bad + 1] = line .. ":" .. st.spell .. "@" .. st.from end
             end
         end
     end
@@ -225,5 +229,33 @@ do
     local rc, pc = ns.RouteCost(202, route, c).cash, ns.PlanMoney(st, c).cash
     assert(math.abs(rc - pc) <= 0.1 * pc, "RouteCost counts the in-between crafts like the plan (" .. rc .. " vs " .. pc .. ")")
     io.write("ok  in-between crafts kept on steps: TrimSteps +1 = fresh plan, no doubling (" .. tested .. " cases; RouteCost " .. rc .. " vs plan " .. pc .. ")\n")
+    io.write("ALL PASSED\n")
+end
+-- 11. route v2 K1 / test 13.4.13: ROUTE_MODES are copper per MINUTE; seconds go through ns.TravelCopper (/ 60). A capital trip
+-- (240 s) is TRIP_COPPER, a far one (600 s) TRIP_FAR, a craft (2.4 s) EFFORT, in every mode; a fare adds as is
+do
+    for _, mode in ipairs({ "budget", "balanced", "fast" }) do
+        ns.ApplyRouteMode(mode)
+        local tv = ns.ROUTE_MODES[mode][1]
+        assert(ns.TIME_VALUE == tv and ns.TravelCopper(240) == ns.TRIP_COPPER and ns.TRIP_COPPER == 4 * tv, mode .. ": 4 min = TRIP_COPPER")
+        assert(ns.TravelCopper(600) == ns.TRIP_FAR and ns.TRIP_FAR == 10 * tv and ns.TravelCopper(2.4) == ns.EFFORT, mode .. ": 10 min = TRIP_FAR, a craft = EFFORT")
+        assert(ns.TravelCopper(60) == tv and ns.TravelCopper(60, 120) == tv + 120 and ns.TravelCopper(0) == 0, mode .. ": a minute = TIME_VALUE, fare added")
+    end
+    ns.ApplyRouteMode("balanced")
+    assert(ns.TRIP_COPPER == 10000 and ns.TRIP_FAR == 25000 and ns.EFFORT == 100, "balanced keeps the tuned 1g / 2g50s / 1s")
+    io.write("ok  TravelCopper: seconds x TIME_VALUE / 60; 240 s = TRIP_COPPER, 600 s = TRIP_FAR, 2.4 s = EFFORT in budget/balanced/fast\n")
+    io.write("ALL PASSED\n")
+end
+-- 12. route v2 6.1 ResaleNet (C4) and O1's OVER_MAX: small lots go to the vendor; a real lot nets the cut, the deposit and a
+-- minute of your time, never under the vendor; OVER_MAX = max(3, 25% of the step's crafts)
+do
+    ns.ApplyRouteMode("balanced")
+    local ctx = { vendorSell = function() return 10 end, auctionPrice = function(id) return id == 1 and 100 or nil end }
+    assert(ns.ResaleNet(1, 5, ctx) == 50 and ns.ResaleNet(2, 500, ctx) == 5000, "under 50s or no auction price: the vendor")
+    local net = ns.ResaleNet(1, 100, ctx)
+    assert(math.abs(net - (100 * 100 * 0.95 - 0.3 * 1000 - ns.TravelCopper(60))) < 1e-6, "a real lot: cut, deposit, a minute (" .. net .. ")")
+    assert(ns.ResaleNet(1, 60, { vendorSell = function() return 99 end, auctionPrice = function() return 100 end }) == 99 * 60, "never under the vendor")
+    assert(ns.OverMax(8) == 3 and ns.OverMax(20) == 5 and ns.OverMax(13) == 4, "OVER_MAX = max(3, ceil(25%))")
+    io.write("ok  ResaleNet: vendor under 50s, auction net of cut/deposit/time above, floored at vendor; OVER_MAX max(3, 25%)\n")
     io.write("ALL PASSED\n")
 end

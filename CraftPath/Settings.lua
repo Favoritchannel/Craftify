@@ -53,6 +53,7 @@ local function openMenu(dd)
             ns.SoftHighlight(b):SetVertexColor(1, 1, 1, 0.12)
             menu.items[i] = b
         end
+        pcall(b.text.SetFont, b.text, rawget(dd, "pinFont") or ns.FONT.bold, 11.5, "") -- language names: always our Cyrillic-capable face
         b.text:SetText(c[2])
         local sw = b.text:GetStringWidth()
         if type(sw) == "number" then w = math.max(w, sw + 16) end -- a long translation widens the list, never clips
@@ -127,11 +128,20 @@ end
 header(L, "General")
 dropdown(L, "Theme", { { "obsidian", "Obsidian" }, { "leather", "Leather" }, { "arcane", "Arcane" } },
     function(k) return ns.ThemeKey() == k end, function(k) CraftPathDB.theme = k; ns.ApplyTheme() end)
-dropdown(L, "Language", { { "en", "English" }, { "ru", "Русский" }, { "ua", "Українська" } },
+local langDD = dropdown(L, "Language", { { "en", "English" }, { "ru", "Русский" }, { "ua", "Українська" } },
     function(k) return ns.Lang() == k end, function(k) ns.SetLang(k) end)
+langDD.pinFont = ns.FONTS.craftify.bold -- "Русский" stays readable under a Latin-only EN font
+-- T6: a font per language (Theme.lua ns.FONTS) and a preview line in it, with the letters that language needs
+local fonts = {}
+for _, k in ipairs(ns.FONT_ORDER) do fonts[#fonts + 1] = { k, ns.FONTS[k].label } end
+dropdown(L, "Font", fonts, function(k) return ns.FontKey() == k end,
+    function(k) CraftPathDB.font = CraftPathDB.font or {}; CraftPathDB.font[ns.Lang()] = k ~= "craftify" and k or nil; ns.ApplyFont() end)
+S.preview = fs(S, "GameFontHighlightSmall", COL_W); S.preview:SetPoint("TOPLEFT", L.x, L.y + 1) -- the whole column: wider fonts fit
+S.preview:SetText("The quick brown fox: 1234")
+L.y = L.y - 16
 dropdown(L, "Route", { { "budget", "Budget" }, { "balanced", "Balanced" }, { "fast", "Fast" } }, -- what your time is worth (Prices.lua ROUTE_MODES)
     function(k) return (ns.ROUTE_MODES[CraftPathDB.routeMode or ""] and CraftPathDB.routeMode or "balanced") == k end,
-    function(k) CraftPathDB.routeMode = k; ns.ApplyRouteMode(k); replan() end)
+    function(k) CraftPathDB.routeMode = k; CraftPathDB.modeChosen = true; ns.ApplyRouteMode(k); replan() end) -- U12: your pick always wins
 dropdown(L, "Materials", { { "buy", "Buy them" }, { "auto", "Cheapest way" }, { "farm", "Farm them myself" } }, -- the author's "Jedi path": farm, buy only thread
     function(k) local f = CraftPathCharDB.farm; return (f == "auto" and "auto" or f and "farm" or "buy") == k end,
     function(k) CraftPathCharDB.farm = (k == "farm") or (k == "auto" and "auto") or nil; replan() end)
@@ -145,13 +155,16 @@ checkbox(L, "Minimap button", function() return CraftPathDB.minimap ~= false end
     function(v) if v then CraftPathDB.minimap = nil else CraftPathDB.minimap = false end; if ns.MinimapRefresh then ns.MinimapRefresh() end end)
 checkbox(L, "Cooldown reminders", function() return CraftPathDB.cdRemind ~= false end, -- Cooldowns.lua: one chat line when one is ready
     function(v) if v then CraftPathDB.cdRemind = nil else CraftPathDB.cdRemind = false end end)
+local deTips = checkbox(L, "Disenchant info without Enchanting", function() return CraftPathDB.deTipsAll == true end, -- Disenchant.lua DisenchantTip: Enchanting = always
+    function(v) CraftPathDB.deTipsAll = v or nil end)
+tipOn(deTips, "Disenchant info without Enchanting", "Characters who know Enchanting always see what disenchanting an item gives. Tick this to show it on your other characters too: each dust, essence and shard with its chance and price, and the Enchanting skill it needs.")
 -- Fishing map
 header(L, "Fishing map")
 checkbox(L, "Always show", function() return CraftPathDB.fishMap == true end, -- off: only while Fishing is picked
     function(v) CraftPathDB.fishMap = v or nil; if ns.FishMapRender then ns.FishMapRender() end end, 0, COL_W - 110)
 local reset = ns.Translated(ns.MakeButton(S)); reset:SetSize(104, 18); reset:SetPoint("TOPLEFT", L.x + COL_W - 104, L.y); reset:SetText("Reset window")
-reset:SetScript("OnClick", function() CraftPathDB.dock = nil; if P.mode == "alone" then ns.ShowAlone() elseif P.host then P:ClearAllPoints(); P:SetPoint("TOPLEFT", P.host, "TOPRIGHT", 40, 0) end end)
-tipOn(reset, "Reset window", "Puts the panel back where it docks by default.")
+reset:SetScript("OnClick", function() CraftPathDB.dock = nil; if ns.ResetScales then ns.ResetScales() end; if P.mode == "alone" then ns.ShowAlone() elseif P.host then P:ClearAllPoints(); P:SetPoint("TOPLEFT", P.host, "TOPRIGHT", 40, 0) end end)
+tipOn(reset, "Reset window", "Puts the panel back where it docks by default, at 100% size.")
 L.y = L.y - ROW_H
 -- Guidance
 header(R, "Guidance")
@@ -195,6 +208,14 @@ dropdown(R, "Recipes", { { 4, "Epic only" }, { 3, "Rare+" } },
 checkbox(R, "Always in English", function() return ns.AnnounceSettings().english end, function(v) ns.AnnounceSettings().english = v end)
 checkbox(R, "Achievement toasts", function() return CraftPathDB.achToasts ~= false end, -- Achievements.lua, on by default
     function(v) if v then CraftPathDB.achToasts = nil else CraftPathDB.achToasts = false end end)
+-- Legacy talents with an extra result (Profit.lua LEGACY_EXTRA): "Auto" reads the rank from the game when it can; no
+-- header of its own (the window stays under 330 px)
+for line, t in pairs(ns.LEGACY_EXTRA or {}) do
+    local list = { { "auto", "Auto" } }
+    for k = 0, t.max do list[#list + 1] = { k, k .. "/" .. t.max } end
+    dropdown(R, t.name, list, function(k) local v = CraftPathDB.legacy and CraftPathDB.legacy[line]; return (type(v) == "number" and v or "auto") == k end,
+        function(k) CraftPathDB.legacy = CraftPathDB.legacy or {}; CraftPathDB.legacy[line] = k ~= "auto" and k or nil; ns.PricesChanged() end)
+end
 
 -- About: one line, the longer words in its tooltip
 local body = math.min(L.y, R.y) - 6

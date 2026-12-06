@@ -22,9 +22,16 @@ local function channels()
     return out
 end
 
+-- chat sent by addon code during combat, in an instance or in the client's chat lockdown is a blocked action on this
+-- engine (another addon's automatic party line was "blocked" in the author's error log): wait until it is free
+function ns.ChatLocked()
+    return (InCombatLockdown and InCombatLockdown()) or (IsInInstance and safe(IsInInstance)) and true
+        or (C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and safe(C_ChatInfo.InChatMessagingLockdown)) and true or false
+end
 local function flush()
     waiting = false
     if #queue == 0 then return end
+    if ns.ChatLocked() then waiting = true; C_Timer.After(ns.ANNOUNCE_GAP, flush); return end -- kept, sent once it's free
     local now = safe(GetTime) or 0
     if lastSent and now - lastSent < ns.ANNOUNCE_GAP then -- too soon: wait for the minute, keep merging
         waiting = true
@@ -44,7 +51,7 @@ end
 ns.AnnounceFlush = flush -- the offline test
 
 function ns.Announce(text)
-    if not text or #channels() == 0 then return end
+    if not text or #channels() == 0 or (ns.Paused and ns.Paused()) then return end -- U6: paused = no announcements
     queue[#queue + 1] = text
     if not waiting then waiting = true; C_Timer.After(1, flush) end -- a burst (rank + milestone) becomes one message
 end
@@ -111,7 +118,7 @@ function ns.LearnedFromSystem(msg)
     if not learnPat and type(ERR_LEARN_RECIPE_S) == "string" then
         learnPat = "^" .. ERR_LEARN_RECIPE_S:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%%d?%$?s", "(.+)") .. "$"
     end
-    local what = learnPat and type(msg) == "string" and msg:match(learnPat)
+    local what = learnPat and type(msg) == "string" and not ns.Secret(msg) and msg:match(learnPat) -- chat text is secret in instances
     if not what then return end
     local id = tonumber(what:match("|H%a+:(%d+)"))
     if not id then -- a plain name: the client's spell names of our recipes, built once
@@ -127,6 +134,7 @@ local ev = CreateFrame("Frame")
 for _, e in ipairs({ "SKILL_LINES_CHANGED", "CHAT_MSG_SKILL", "TRADE_SKILL_UPDATE", "NEW_RECIPE_LEARNED", "CHAT_MSG_SYSTEM", "PLAYER_LOGIN" }) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, e, a1)
     if not CraftPathDB then return end
+    if (e == "NEW_RECIPE_LEARNED" or e == "CHAT_MSG_SYSTEM") and ns.Secret(a1) then return end
     if e == "NEW_RECIPE_LEARNED" then ns.Try("announce", ns.AnnounceLearned, a1)
     elseif e == "CHAT_MSG_SYSTEM" then ns.Try("announce", function() ns.AnnounceLearned(ns.LearnedFromSystem(a1)) end)
     else ns.Try("announce", skills, e) end

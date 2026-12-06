@@ -26,14 +26,13 @@ function ns.NavTo(t)
     if not (t and t.map) then return nil end
     local map = safe(C_Map.GetBestMapForUnit, "player")
     local pos = map and safe(C_Map.GetPlayerMapPosition, map, "player")
-    if not (pos and pos.x) then return nil end
+    if not (pos and pos.x) or ns.Secret(pos.x, pos.y) then return nil end
     local pc, pn, pw = world(map, pos.x, pos.y)
     local tc, tn, tw = world(t.map, t.x, t.y)
     if not (pc and tc) then return nil end
     if pc ~= tc then return false end
     local dn, dw = tn - pn, tw - pw
-    local face = safe(GetPlayerFacing)
-    if issecretvalue and issecretvalue(face) then face = nil end
+    local face = safe(GetPlayerFacing) -- nil when secret (safe)
     return math.sqrt(dn * dn + dw * dw), type(face) == "number" and (math.atan2(dw, dn) - face) or nil, dn, dw, face
 end
 
@@ -137,7 +136,7 @@ end
 local function setText(f, s) if rawget(f, "navText") ~= s then f.navText = s; f:SetText(s) end end -- same text: no layout work
 local bearing -- the target's direction (radians from north) at the last full update: the arrow turns between updates
 function ns.NavUpdate()
-    local t = ns.mapTarget
+    local t = not (ns.Paused and ns.Paused()) and ns.mapTarget or nil -- U6: paused = no arrow
     local inside = IsInInstance and IsInInstance()
     local yards, turn, dn, dw, face
     if t and not inside then
@@ -177,40 +176,75 @@ driver:SetScript("OnUpdate", function(_, el)
     elseif spin >= 0.033 and bearing and A:IsShown() then
         spin = 0
         local face = safe(GetPlayerFacing)
-        if type(face) == "number" and not (issecretvalue and issecretvalue(face)) then A.arrow:SetRotation(bearing - face) end
+        if type(face) == "number" then A.arrow:SetRotation(bearing - face) end -- safe(): never a secret
     end
 end)
 
 -- ---------- the "?" over the NPC's name plate (friendly NPC name plates must be on: Settings) ----------
 -- the NPC the quest points at, by creature ID (review #13: names come localized from the client, our data's are English).
 -- Our data's ids for a name: NPC places and trainers; a name we have no id for falls back to the name.
-local idsByName
+local idsByName, knownIds
 function ns.NpcIdsFor(name)
     if not idsByName then
-        idsByName = {}
-        local function add(n, id) if n and id then local s = idsByName[n] or {}; idsByName[n] = s; s[id] = true end end
+        idsByName, knownIds = {}, {}
+        local function add(n, id) if n and id then local s = idsByName[n] or {}; idsByName[n] = s; s[id] = true; knownIds[id] = true end end
         for id, p in pairs(ns.NPC_PLACES or {}) do add(p[1], id) end
         for _, list in pairs(ns.TRAINERS or {}) do for _, t in ipairs(list) do add(t[1], t[7]) end end
     end
     return name and idsByName[name]
 end
+-- route v2 step 25: NPC names in the client's language, learned in game (never from anyone else's tables): a mouse-over,
+-- target or window of an NPC our data knows stores its UnitName per client language in CraftPathDB.npcNames[locale][id]
+local function locale() return (GetLocale and safe(GetLocale)) or "enUS" end
+function ns.LearnNpcName(unit)
+    local id = not ns.Secret(unit) and ns.NpcID and ns.NpcID(unit) -- nil for players, objects and hidden GUIDs
+    if not id or not CraftPathDB then return end
+    ns.NpcIdsFor(nil)
+    local writ = false
+    for _, w in pairs(ns.WRITS or {}) do if w[7] == id then writ = true; break end end
+    if not (knownIds[id] or writ) then return end
+    local name = safe(UnitName, unit) -- a secret name comes back nil: never stored or compared
+    if type(name) ~= "string" or name == "" or name:find("[\r\n]") then return end
+    local all = CraftPathDB.npcNames or {}; CraftPathDB.npcNames = all
+    local t = all[locale()] or {}; all[locale()] = t
+    if t[id] ~= name then t[id] = name; if ns.QuestButtonsDirty then ns.QuestButtonsDirty() end end
+end
+-- the name "/targetexact" needs for a quest NPC (our data's names are English): the one learned in this client's language,
+-- else the data name on an English client, else nil (the target button waits until you have seen them once). A name our
+-- data has no id for came from your own client (a writ customer seen in game) and is used as it is
+function ns.NpcLocalName(name)
+    if type(name) ~= "string" or name == "" or name:find("[\r\n]") then return nil end
+    local ids = ns.NpcIdsFor(name)
+    if not ids then return name end
+    local learned = CraftPathDB and CraftPathDB.npcNames and CraftPathDB.npcNames[locale()]
+    local list = {}
+    for id in pairs(ids) do list[#list + 1] = id end
+    table.sort(list) -- same answer every time (13.4.9)
+    for _, id in ipairs(list) do if learned and learned[id] then return learned[id] end end
+    local loc = locale()
+    if loc == "enUS" or loc == "enGB" then return name end
+    return nil
+end
 function ns.IsNpc(unit, name)
-    if not name or UnitIsPlayer(unit) then return false end
+    if not name or ns.Secret(unit) or safe(UnitIsPlayer, unit) then return false end -- safe: a secret answer comes back nil
     local ids, id = ns.NpcIdsFor(name), ns.NpcID and ns.NpcID(unit)
     if ids and id then return ids[id] == true end
-    local n = UnitName(unit)
-    if issecretvalue and issecretvalue(n) then return false end -- a secret can't be compared (it would throw and leave an old "?")
+    local n = safe(UnitName, unit) -- nil when secret: a secret can't be compared (it would throw and leave an old "?")
     return type(n) == "string" and n == name
 end
 local marks = {}
+-- shortcut: the "?" over name plates is off until the "blocked" popup is traced (taint.log); turn back on when it's cleared
+ns.PLATE_MARKS = false
 local function plateMark(unit)
-    local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
+    if not ns.PLATE_MARKS then return end
+    local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and safe(C_NamePlate.GetNamePlateForUnit, unit)
     if not plate or (plate.IsForbidden and plate:IsForbidden()) then return end
     local t = ns.mapTarget
     local want = t and t.name and ns.IsNpc(unit, t.name)
     local f = marks[plate]
     if want and not f then
-        f = CreateFrame("Frame", nil, plate); f:SetSize(40, 40); f:SetPoint("BOTTOM", plate, "TOP", 0, 2) -- about the game's own "!"
+        -- our own frame on UIParent, only anchored to the plate: no addon children on Blizzard's protected name plates (taint)
+        f = CreateFrame("Frame", nil, UIParent); f:SetSize(40, 40); f:SetPoint("BOTTOM", plate, "TOP", 0, 2) -- about the game's own "!"
         f.t = f:CreateTexture(nil, "OVERLAY"); f.t:SetAllPoints(); ns.SetQuestMark(f.t)
         local ag = f:CreateAnimationGroup(); ag:SetLooping("BOUNCE") -- a slow bob, like the game's quest marks
         local a = ag:CreateAnimation("Translation"); a:SetOffset(0, 6); a:SetDuration(0.8)
@@ -232,9 +266,13 @@ function ns.NavPlatesRefresh()
 end
 local ev = CreateFrame("Frame")
 pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_ADDED"); pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_REMOVED")
+local LEARN = { UPDATE_MOUSEOVER_UNIT = "mouseover", PLAYER_TARGET_CHANGED = "target", GOSSIP_SHOW = "npc", MERCHANT_SHOW = "npc",
+                TRAINER_SHOW = "npc", QUEST_DETAIL = "npc", QUEST_PROGRESS = "npc", QUEST_COMPLETE = "npc" } -- step 25: whose name to learn
+for e in pairs(LEARN) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(...) ns.Try("nav event", ns.NavOnEvent, ...) end) -- errors logged (review #11)
 ns.NavOnEvent = (function(_, e, unit)
-    if e == "NAME_PLATE_UNIT_ADDED" then pcall(plateMark, unit)
+    if LEARN[e] then ns.LearnNpcName(LEARN[e])
+    elseif e == "NAME_PLATE_UNIT_ADDED" then pcall(plateMark, unit)
     else
         local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and safe(C_NamePlate.GetNamePlateForUnit, unit)
         if plate and marks[plate] then marks[plate]:Hide() end

@@ -25,15 +25,24 @@ function ns.FarmPlace(src)
     for _, sp in ipairs(raw) do
         local zid = ns.ZONE_MAP and ns.ZONE_MAP[sp[1]]
         local pts = {}
-        for px, py in sp[5]:gmatch("(%d+%.?%d*),(%d+%.?%d*)") do pts[#pts + 1] = { tonumber(px) / 100, tonumber(py) / 100 } end
+        local world = sp.w ~= nil -- shipped VMaNGOS points are world yards on continent sp.w (roadmap 0.2 B)
+        for px, py in sp[5]:gmatch("(-?%d+%.?%d*),(-?%d+%.?%d*)") do
+            pts[#pts + 1] = world and { tonumber(px), tonumber(py) } or { tonumber(px) / 100, tonumber(py) / 100 }
+        end
         for _, p in ipairs(pts) do
             local z, x, y = zid, p[1], p[2]
             local cont, w = nil, nil
-            if zid and CreateVector2D then cont, w = safe(C_Map.GetWorldPosFromMapPos, zid, CreateVector2D(x, y)) end
+            if world then
+                z = nil
+                if CreateVector2D then cont, w = sp.w, CreateVector2D(x, y) end
+                local _, zp = nil, nil
+                if zid and w then _, zp = safe(C_Map.GetMapPosFromWorldPos, cont, w, zid) end
+                if type(zp) == "table" and zp.x then z, x, y = zid, zp.x, zp.y end
+            elseif zid and CreateVector2D then cont, w = safe(C_Map.GetWorldPosFromMapPos, zid, CreateVector2D(x, y)) end
             local cm = cont and CONT_MAP[cont]
             if cm and type(w) == "table" then
-                apiOk = true
                 local _, cp = safe(C_Map.GetMapPosFromWorldPos, cont, w, cm)
+                apiOk = apiOk or cp ~= nil or (not world)
                 local info = cp and safe(C_Map.GetMapInfoAtPosition, cm, cp.x, cp.y)
                 if info and info.mapID and info.mapID ~= zid and info.mapID ~= cm then
                     local _, zp = safe(C_Map.GetMapPosFromWorldPos, cont, w, info.mapID)
