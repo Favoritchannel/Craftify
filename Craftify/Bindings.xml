@@ -1,0 +1,6 @@
+<Bindings>
+    <!-- route v2 steps 25-26: key bindings for Craftify's two secure buttons (ProfOpen.lua). A key press is the player's own
+         click on the button; the names come from BINDING_HEADER_CRAFTIFY / BINDING_NAME_CLICK ... set in ProfOpen.lua -->
+    <Binding name="CLICK CraftifyTargetButton:LeftButton" header="CRAFTIFY" category="ADDONS"/>
+    <Binding name="CLICK CraftifyItemButton:LeftButton" category="ADDONS"/>
+</Bindings>

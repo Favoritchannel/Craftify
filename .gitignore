@@ -1,0 +1,13 @@
+# private working files: generator inputs, release builds, the leak check (never published)
+private/
+# game data is built locally (docs/DATA_POLICY.md)
+Craftify/Data_*.lua
+*.sqlite
+*.sqlite.new
+collect.json
+*_dump.tsv
+_fit_*.tsv
+craftpath_screens*.md
+__pycache__/
+.DS_Store
+Thumbs.db

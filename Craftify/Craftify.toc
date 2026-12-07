@@ -1,0 +1,69 @@
+## Interface: 16001
+## Title: Craftify
+## Title-ruRU: Craftify
+## Title-ukUA: Craftify
+## Notes: The cheapest way to level your profession at today's prices: which recipe to craft now, what to learn and skip at the trainer, what to buy where, what each range costs (and its Legacy points), and the rare recipes most players never find.
+## Notes-ruRU: Самая дешёвая прокачка профессии по сегодняшним ценам: что крафтить сейчас, что учить и пропускать у тренера, что где покупать, сколько стоит каждый отрезок (и его очки Legacy), и редкие рецепты, о которых мало кто знает.
+## Notes-ukUA: Найдешевша прокачка професії за сьогоднішніми цінами: що крафтити зараз, що вчити й пропускати в тренера, що де купувати, скільки коштує кожен відрізок (і його очки Legacy), та рідкісні рецепти, про які мало хто знає.
+## Author: Favoritchannel
+## X-Copyright: Copyright (c) 2026 Favoritchannel
+## X-License: GPL-2.0-or-later
+## Version: 2.1.2
+## IconTexture: Interface\AddOns\Craftify\media\craftify_icon
+## AddonCompartmentFunc: Craftify_Toggle
+## SavedVariables: CraftifyDB
+## SavedVariablesPerCharacter: CraftifyCharDB
+
+Data_Recipes.lua
+Data_Stations.lua
+Data_Core.lua
+Data_FactionRecipes.lua
+Data_Items.lua
+Data_Drops.lua
+Data_Factions.lua
+Data_Reputation.lua
+Data_Writs.lua
+Data_Zones.lua
+Data_Travel.lua
+Data_Trainers.lua
+Data_Fishing.lua
+Data_FishPlaces.lua
+Data_Farm.lua
+Data_DE.lua
+Data_PatternPrices.lua
+Data_Cast.lua
+Locale_de.lua
+Locale_fr.lua
+Locale_es.lua
+Locale_pt.lua
+Locale.lua
+Theme.lua
+Plan.lua
+Prices.lua
+Core.lua
+RouteChange.lua
+Writs.lua
+Fishing.lua
+Farm.lua
+Disenchant.lua
+Fixes.lua
+Data_Tools.lua
+Collect.lua
+Quest.lua
+Profit.lua
+UI.lua
+Settings.lua
+Minimap.lua
+Ledger.lua
+SellAdvice.lua
+ProfOpen.lua
+Market.lua
+FishMap.lua
+Nav.lua
+Announce.lua
+Achievements.lua
+AchievementsUI.lua
+Cooldowns.lua
+CraftTime.lua
+ReportUI.lua
+Onboarding.lua

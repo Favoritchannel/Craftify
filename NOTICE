@@ -1,0 +1,34 @@
+Craftify (CraftPath)
+Copyright (c) 2026 Favoritchannel. Licensed under the GNU General Public License, version 2 or (at your option)
+any later version (GPL-2.0-or-later, see LICENSE). Copies and changed versions must keep this notice, stay open source
+under the same licence and say what they changed. Commits made before the 2.1 relicensing were MIT and keep that licence.
+
+Release packages
+A release zip contains this code plus the generated data files (Data_*.lua). Those files derive from the VMaNGOS
+world database (GPL-2.0); the package as a whole is GPL-2.0.
+
+Name and icon
+"Craftify" and its icon identify the original project by Favoritchannel. A changed version should use a different
+name so players can tell it apart.
+
+Game data
+The data files (Craftify/Data_*.lua) are not part of this repository. Each player's copy is generated locally by the
+project's tools, from these sources only:
+- The game itself: what the add-on's collector reads from the windows a player opens (profession, trainer, merchant),
+  and the player's own measured casts. Item, spell and zone names come from the game client at run time.
+- VMaNGOS world database (https://github.com/vmangos/core), GNU General Public License, version 2 (GPL-2.0).
+  Used for drop chances, farming and fishing sources, spawns, trainers, vendor goods, flight paths and classic recipe
+  data. Map positions are kept as its world coordinates; the add-on turns them into map coordinates in the game client.
+  Data files generated from it are covered by GPL-2.0 and say so in their header.
+- LibCrafts-1.0, Vanilla data (https://github.com/refaim/LibCrafts-1.0), MIT License,
+  Copyright (c) 2024 Roman Kharitonov. Used for classic recipe products, reagents, learn skills and recipe items.
+
+Optional integration
+- Auctionator: when the player has it installed, the add-on reads its auction prices through its public API and can
+  create a shopping list in it. No Auctionator code is included.
+
+Third-party content
+- PT Sans and Philosopher fonts (Craftify/media/fonts): SIL Open Font License 1.1, see OFL-*.txt.
+
+World of Warcraft and Blizzard Entertainment are trademarks or registered trademarks of Blizzard Entertainment, Inc.
+Craftify is a fan project, not affiliated with or endorsed by Blizzard Entertainment.

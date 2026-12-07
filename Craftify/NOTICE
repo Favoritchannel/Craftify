@@ -1,0 +1,39 @@
+Craftify (formerly CraftPath)
+Copyright (c) 2026 Favoritchannel.
+
+Licences
+- Craftify as a whole (its code, art, translations and this release package with its data files) is free software:
+  you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the
+  Free Software Foundation, either version 2 of the License, or (at your option) any later version (LICENSE).
+  Anyone who shares a copy or a changed version must keep this copyright notice, ship the source under the same
+  licence and say what they changed. It may not be re-released as closed or proprietary software.
+- Versions released before 2.1 were MIT for the code; those copies keep that licence. From 2.1 on, the code is
+  GPL-2.0-or-later. The data files (Data_*.lua) are generated from the VMaNGOS world database, GPL-2.0.
+  This program is distributed WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+  FOR A PARTICULAR PURPOSE.
+- Name and icon: "Craftify" and its icon identify the original project by Favoritchannel. A changed version should
+  use a different name so players can tell it apart.
+
+Data sources
+- VMaNGOS world database (https://github.com/vmangos/core), GPL-2.0. Snapshot: Development Database Snapshot
+  (2026-12-03), commit 52896ed. Used for: drop chances, farm sources and spawns, fishing catches and pools, trainers
+  and what they teach, vendor goods and base prices, flight paths, classic recipe data (reagents, skill thresholds,
+  tools, cooldowns), reputation quests, disenchant candidates. Map positions ship as VMaNGOS world coordinates; the
+  add-on turns them into map coordinates in the game client. The Data_*.lua files that use it say so in their header.
+- LibCrafts-1.0, Vanilla data (https://github.com/refaim/LibCrafts-1.0), MIT License, Copyright (c) 2024 Roman
+  Kharitonov (see LICENSE-LibCrafts.txt). Used for: classic recipe products, reagents, learn skills and recipe items.
+- The game itself: what Craftify's collector reads from the windows a player opens (profession, trainer, merchant,
+  loot, flight map), the game's own recipe source texts, and the player's own measured casts, colours and sales. Each
+  player's add-on keeps learning from their own game; nothing leaves their WTF folder.
+- Game-rule derivations, documented in the generator tools (e.g. yellow skill midway between learn and grey when the
+  game's table is not known).
+
+Optional integration
+- Auctionator: when the player has it installed, the add-on reads its auction prices through its public API and can
+  create a shopping list in it. No Auctionator code is included.
+
+Third-party content
+- PT Sans and Philosopher fonts (media/fonts): SIL Open Font License 1.1, see OFL-*.txt.
+
+World of Warcraft and Blizzard Entertainment are trademarks or registered trademarks of Blizzard Entertainment, Inc.
+Craftify is a fan project, not affiliated with or endorsed by Blizzard Entertainment.
