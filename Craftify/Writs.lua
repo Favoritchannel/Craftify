@@ -474,24 +474,6 @@ function ns.CrateRows(out)
     end
 end
 
--- ---------- hand-in places of the writs you hold or ordered, by zone (the flight-path run is step 17) ----------
-function ns.WritTurnIns(rows)
-    local by, list = {}, {}
-    for _, row in ipairs(rows) do
-        if not row.done and (row.order or (row.id and ns.Have(row.id) > 0)) then
-            local p = row.place
-            local zone = p and p[2] or "?"
-            local g = by[zone]
-            if not g then g = { zone = zone, npcs = {}, n = 0 }; by[zone] = g; list[#list + 1] = g end
-            g.n = g.n + 1
-            local who = p and p[1] or "?"
-            g.npcs[who] = (g.npcs[who] or 0) + 1
-        end
-    end
-    table.sort(list, function(a, b) if (a.zone == "?") ~= (b.zone == "?") then return b.zone == "?" end return a.zone < b.zone end)
-    return list
-end
-
 -- ---------- route v2 step 19 (W20-W24): the turn-in run for the writs you hold, and one quest per held writ ----------
 -- held = the writ in your bags, its quest in your log, or a "craft it myself" order; a place is known once you saw the
 -- customer (W4). The run is a zone order kept in CraftifyCharDB.writs.run (W23): a held writ's new zone goes in at its
@@ -611,7 +593,7 @@ function ns.WritPlan(rows, held)
     if ah and stops[#stops] ~= ah and learn[1] then stops[#stops + 1] = ah end
     return { learn = learn, ah = ah, stops = stops, craftN = craftN, buy = buy }
 end
--- the plan's steps, numbered from what is next; each answers a click (UI.lua: the Quest tab and the Writs tab)
+-- the plan's steps, numbered from what is next (the Writs tab, above the writs themselves)
 function ns.WritPlanRows(out, plan, order)
     if not (plan.learn[1] or plan.craftN > 0) then return end
     local P, n = ns.Panel, 0
@@ -631,7 +613,7 @@ function ns.WritPlanRows(out, plan, order)
         add(plan.learn[1] and plan.ah and string.format(ns.Tr("Auction · %s: buy what the orders need"), ns.ZoneName(plan.ah)) or ns.Tr("Auction: buy what the orders need"),
             go("shop"), "Click: the shopping list.")
     end
-    if plan.craftN > 0 then add(string.format(ns.Tr("Craft: %d orders"), plan.craftN), go("route"), "Click: the crafts of your orders.") end
+    if plan.craftN > 0 then add(string.format(ns.Tr("Craft: %d orders"), plan.craftN)) end -- each writ's row below opens its recipe
     local names = {}
     for i = #plan.stops + 1, #(order or {}) do names[#names + 1] = ns.ZoneName(order[i]) end
     if names[1] then add(ns.Tr("Hand in: ") .. table.concat(names, " > ")) end
@@ -683,24 +665,6 @@ function ns.WritRun(rows)
     for _, z in ipairs(run.order) do local s, e = ns.LegSec(at, z, side); sec, est, at = sec + s, est or e, z end
     return run.order, sec, est, held, plan
 end
--- the Writs tab's run block (UI.lua writItems): one line with the order and time, then who to see per zone
-function ns.WritRunRows(out, rows)
-    local order, sec, est, held, plan = ns.WritRun(rows)
-    if not held[1] then return end
-    local names = {}
-    for i, z in ipairs(order) do names[i] = ns.ZoneName(z) end
-    if names[1] then
-        out[#out + 1] = { kind = "head", text = string.format(ns.Tr("Turn-in run · ~%d min"), math.max(1, math.floor(sec / 60 + 0.5))) .. (est and (" " .. ns.Tr("(time estimated)")) or "") }
-        out[#out + 1] = { kind = "hint", text = table.concat(names, " > ") }
-    end
-    ns.WritPlanRows(out, plan, order)
-    for _, g in ipairs(ns.WritTurnIns(held)) do
-        local who = {}
-        for npc, k in pairs(g.npcs) do who[#who + 1] = npc .. (k > 1 and (" ×" .. k) or "") end
-        table.sort(who)
-        out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Hand in · %s: %s"), g.zone == "?" and ns.Tr("place not known yet (open the writ)") or ns.ZoneName(g.zone), table.concat(who, ", ")) }
-    end
-end
 -- an order's step before crafting: learn the recipe (the nearest trainer who teaches it), get the recipe item,
 -- or reach the skill. Returns the line and what a click does (map pin / auction search), or nil when you can craft it now
 function ns.OrderLearnStep(row)
@@ -749,46 +713,21 @@ function ns.OrderTip(row)
     end
     GameTooltip:AddLine(row.state == "craft" and ns.Tr("Click: open the recipe in your profession window.") or ns.Tr("Click: the next step (trainer, recipe or customer on the map)."), 0.5, 1, 0.5, true)
 end
--- Leveling shows what your orders need you to craft, with the recipe step first when you don't know it
-function ns.OrderCraftRows(out)
-    if not next(CraftifyCharDB.orders or {}) then return end
-    local rows = ns.WritBoard(ns.plan and ns.plan.ctx or ns.Ctx(), ns.WritMe())
-    local head
-    for _, row in ipairs(rows) do
-        if row.order and not row.done and row.state ~= "ready" then
-            if not head then head = true; out[#out + 1] = { kind = "head", text = "Orders: craft" } end
-            local learn, act = ns.OrderLearnStep(row)
-            local click, craft = ns.OrderClick(row, act)
-            -- the item's icon, and a second line: materials in your bags, cost, reputation, customer
-            local n = row.w and ns.OrderCount(row.w) or row.n
-            local icon = row.item > 0 and safe(C_Item.GetItemIconByID, row.item)
-            local got, all = 0, 0
-            for _, m in ipairs(row.w and ns.OrderMats(row.w) or {}) do all = all + m.need; got = got + math.min(ns.Have(m.id), m.need) end
-            local bits = {}
-            if all > 0 then bits[#bits + 1] = string.format(ns.Tr("materials %d/%d"), got, all) end
-            if row.cost then bits[#bits + 1] = "~" .. ns.Money(row.cost * n) end
-            if row.rep or row.repEst then bits[#bits + 1] = row.rep and ("+" .. row.rep .. " " .. ns.Tr("rep")) or ("~+" .. row.repEst .. " " .. ns.Tr("rep")) end
-            if row.place then bits[#bits + 1] = string.format(ns.Tr("customer: %s"), row.place[2] and ns.ZoneName(row.place[2]) or row.place[1]) end
-            out[#out + 1] = { kind = "hint", text = (icon and ("|T" .. icon .. ":20:20|t ") or "") .. (row.item > 0 and ns.ClientItemName(row.item) or ns.WritName(row)) .. (n > 1 and (" ×" .. n) or "")
-                .. ": " .. (learn or ("|cff7fd17f" .. ns.Tr("craft it (your skill)") .. "|r"))
-                .. (bits[1] and ("\n|cffa8977a" .. table.concat(bits, "  ·  ") .. "|r") or ""), onClick = click, craftSpell = craft, tip = function() ns.OrderTip(row) end }
-        end
-    end
-end
--- every held writ is its own quest in the Quest tab (apart from the leveling quest): get the item, go to the
--- customer (click: map pin), turn in; several form the run above in that order. Done today folds into one line.
-function ns.WritQuestRows(out)
+-- every held writ (in your bags, on your quest log or ordered "craft it myself") is its own small quest at the top of the
+-- Writs tab, apart from the leveling quest: learn / buy / craft (a click opens the recipe), then the customer (click: map
+-- pin); the run gives their order and time. Done today folds into one line. rows: the caller's board, else priced here
+function ns.WritQuestRows(out, rows)
     if not (ns.WRITS and next(ns.WRITS)) then return end
     local any = next(CraftifyCharDB.orders or {}) ~= nil -- the board only when you hold or ordered one (it prices every writ)
     for _, w in pairs(ns.WRITS) do if any then break end; any = ns.Have(w[1]) > 0 or onQuest(w) end
     if not any then return end
-    local rows = ns.WritBoard(ns.plan and ns.plan.ctx or ns.Ctx(), ns.WritMe())
+    rows = rows or ns.WritBoard(ns.plan and ns.plan.ctx or ns.Ctx(), ns.WritMe())
     local held = ns.WritHeld(rows)
     local doneN = 0
     for _, row in ipairs(rows) do if row.done then doneN = doneN + 1 end end -- its daily quest is flagged done: you turned it in today
     if not held[1] and doneN == 0 then return end
-    local order, plan = {}, nil
-    if held[1] then local o, _, _, _, p = ns.WritRun(rows); order, plan = o, p end
+    local order, plan, sec, est = {}, nil, 0, false
+    if held[1] then local o, s, e, _, p = ns.WritRun(rows); order, plan, sec, est = o, p, s, e end
     local pos = {}
     for i, z in ipairs(order) do pos[z] = i end
     table.sort(held, function(a, b)
@@ -797,6 +736,12 @@ function ns.WritQuestRows(out)
         return a.id < b.id
     end)
     out[#out + 1] = { kind = "head", text = string.format(ns.Tr("Writs · %d to hand in"), #held) }
+    if order[1] then -- the run: the stops in order and the time
+        local names = {}
+        for i, z in ipairs(order) do names[i] = ns.ZoneName(z) end
+        out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Turn-in run · ~%d min"), math.max(1, math.floor(sec / 60 + 0.5))) .. (est and (" " .. ns.Tr("(time estimated)")) or "")
+            .. "\n" .. table.concat(names, " > ") }
+    end
     if plan then ns.WritPlanRows(out, plan, order) end -- learn, buy, craft, hand in: the steps in order
     for _, row in ipairs(held) do
         local item = row.item > 0 and ns.ClientItemName(row.item) or ns.WritName(row)
@@ -867,6 +812,16 @@ function ns.WritTrackerLines(lines)
         else step = string.format(ns.Tr("get the item %d/%d"), have, n) end
         lines[#lines + 1] = "|cff7fd17f" .. ns.Tr("Writ") .. "|r " .. (item > 0 and ns.ClientItemName(item) or ns.WritName({ w = w, id = w[1], item = item })) .. ": " .. step
     end
+    return #held
+end
+-- the Quest tab keeps the leveling quest whole: your writs get one line there (how many, the next step) whose click opens
+-- the Writs tab, where they run as their own quests (ns.WritQuestRows). No pricing: the tracker's cheap lines
+function ns.WritQuestLink(out, open)
+    local lines = {}
+    local n = ns.WritTrackerLines(lines)
+    if n == 0 then return end
+    out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Writs · %d in progress"), n) .. "\n" .. lines[1]
+        .. "\n|cff7fd17f" .. ns.Tr("Click: open your writs (they don't mix with leveling).") .. "|r", onClick = open }
 end
 
 -- ---------- route v2 W19: receipts vs writs (collected values only; D3: favor stays "?" until then) ----------

@@ -180,6 +180,18 @@ local reset = ns.Translated(ns.MakeButton(S)); reset:SetSize(104, 18); reset:Set
 reset:SetScript("OnClick", function() CraftifyDB.dock = nil; if ns.ResetScales then ns.ResetScales() end; if P.mode == "alone" then ns.ShowAlone() elseif P.host then P:ClearAllPoints(); P:SetPoint("TOPLEFT", P.host, "TOPRIGHT", 40, 0) end end)
 tipOn(reset, "Reset window", "Puts the panel back where it docks by default, at 100% size.")
 L.y = L.y - ROW_H
+-- where the panel opens by itself (UI.lua profShow / ahShow / trainerUpdate); off = only its button, /craftify or the minimap
+header(L, "Opens by itself")
+do
+    local t3 = math.floor(COL_W / 3)
+    local function auto(key, name, x, w)
+        local b = checkbox(L, name, function() return CraftifyDB[key] ~= false end,
+            function(v) if v then CraftifyDB[key] = nil else CraftifyDB[key] = false end end, x, w)
+        tipOn(b, "Opens by itself", "Ticked: Craftify opens next to this window by itself. Unticked: it stays shut until you click its button (the profession window and the auction keep one), the minimap button or type /craftify.")
+    end
+    auto("autoProf", "Professions", 0, t3); auto("autoAH", "Auction", t3, t3); auto("autoTrainer", "Trainers", t3 * 2, COL_W - t3 * 2)
+    L.y = L.y - ROW_H
+end
 -- Guidance
 header(R, "Guidance")
 checkbox(R, "Quest arrow", function() return CraftifyDB.nav ~= false end, -- the arrow to the trainer or vendor the quest sends you to (Nav.lua)

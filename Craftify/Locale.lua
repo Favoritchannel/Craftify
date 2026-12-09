@@ -852,6 +852,10 @@ local ROWS = {
     { "Profession open: click the row again to pick %s.", "Профессия открыта: кликните строку ещё раз, чтобы выбрать %s.", "Професію відкрито: клацніть рядок ще раз, щоб вибрати %s.", "x" },
     { "Chat is locked in combat and in instances: share it later.", "В бою и в подземельях чат закрыт: поделитесь позже.", "У бою та в підземеллях чат закритий: поділіться пізніше.", "x" },
     { "Achievement toasts", "Всплывающие достижения", "Спливаючі досягнення", "x" },
+    { "Opens by itself", "Открывать сам", "Відкривати сам", "x" },
+    { "Ticked: Craftify opens next to this window by itself. Unticked: it stays shut until you click its button (the profession window and the auction keep one), the minimap button or type /craftify.",
+      "Галочка: Craftify сам открывается рядом с этим окном. Без галочки: остаётся закрытым, пока не нажмёте его кнопку (у окна профессии и аукциона она есть), кнопку у мини-карты или /craftify.",
+      "Позначка: Craftify сам відкривається поруч із цим вікном. Без позначки: лишається закритим, доки не натиснете його кнопку (біля вікна професії та аукціону вона є), кнопку біля мінімапи або /craftify.", "x" },
     { "Badges for your progress on every character. Share any unlocked one to chat.", "Значки за прогресс на всех персонажах. Любым полученным можно поделиться в чате.", "Значки за прогрес на всіх персонажах. Будь-яким отриманим можна поділитися в чаті.", "x" },
     { "Unlocked %s by %s", "Получено %s: %s", "Отримано %s: %s", "x" }, { "Secret", "Секрет", "Секрет", "x" },
     { "Keep crafting to find out.", "Продолжайте крафтить — и узнаете.", "Крафтіть далі — і дізнаєтеся.", "x" },
@@ -1034,6 +1038,7 @@ local ROWS = {
     -- route v2 steps 17-20: turn-in run, writ quests, receipts, order top-up, trip card
     { "Turn-in run · ~%d min", "Маршрут сдачи · ~%d мин", "Маршрут здачі · ~%d хв", "x" }, { "(time estimated)", "(время примерное)", "(час приблизний)", "x" },
     { "Writs · %d to hand in", "Заказы · сдать: %d", "Замовлення · здати: %d", "x" }, { "item ready", "вещь готова", "річ готова", "x" },
+    { "Writs · %d in progress", "Заказы · в работе: %d", "Замовлення · у роботі: %d", "x" }, { "Click: open your writs (they don't mix with leveling).", "Клик: открыть заказы (они не мешают прокачке).", "Клік: відкрити замовлення (вони не заважають прокачуванню).", "x" },
     { "craft it: %d/%d", "скрафтить: %d/%d", "скрафтити: %d/%d", "x" }, { "Turn in: ", "Сдать: ", "Здати: ", "x" },
     { "Done today (%d)", "Сдано сегодня (%d)", "Здано сьогодні (%d)", "x" }, { "%d more", "ещё %d", "ще %d", "x" },
     { "%s: none on the auction, buy the finished item instead (~%s)", "%s: на аукционе нет, купите готовую вещь (~%s)", "%s: на аукціоні немає, купіть готову річ (~%s)", "x" },

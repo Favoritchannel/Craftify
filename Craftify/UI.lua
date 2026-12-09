@@ -339,6 +339,12 @@ local function selectRecipe(spell)
 end
 
 ns.SelectRecipe = selectRecipe -- after a craft row opened the profession window (ProfOpen.lua)
+-- a row (or button) whose click opens a recipe: over a shut profession window, or another profession, the secure cover
+-- opens the right one first (ProfOpen.lua). Call after tip(): SetScript drops hooks. spell nil: no cover
+local function profCover(f, spell)
+    f.profO = spell and { kind = "craft", spell = spell } or nil
+    if spell then f:HookScript("OnEnter", function(s) if ns.ProfHover and rawget(s, "profO") then ns.Try("prof hover", ns.ProfHover, s, s.profO) end end) end
+end
 -- a map pin at a zone's coordinates (zone by name), and open the map there
 local zoneIDs
 -- the NPC you're heading to: a star over their head as soon as the game shows them to us (name plate, mouse-over or
@@ -849,6 +855,8 @@ end, fill = function(f, d)
         elseif whereAct then GameTooltip:AddLine((AuctionHouseFrame and AuctionHouseFrame:IsShown() and r[8] == "i") and "Click: search the recipe at the auction." or "Click: map pin at the nearest place to get it.", 0.5, 1, 0.5) end
         GameTooltip:AddLine("Hover the icon for the item itself.", 0.7, 0.7, 0.7)
     end)
+    local cover = not toA() and P.mode ~= "trainer" and known and (sub or st.spell) or nil -- what the click selects
+    profCover(f, cover); profCover(f.iconBtn, cover)
 end }
 
 KINDS.rank = { h = 24, make = function(f)
@@ -916,6 +924,7 @@ end, fill = function(f, d)
         local pw = professionWindow()
         if pw and pw:IsShown() then GameTooltip:AddLine("Click: open it in your profession window.", 0.5, 1, 0.5) end
     end)
+    profCover(f, P.mode ~= "trainer" and st.spell and CraftifyCharDB.known and CraftifyCharDB.known[st.spell] and st.spell or nil) -- a recipe you know
     f:SetAlpha(st.afterGap and 0.45 or 0.9)
 end }
 
@@ -944,7 +953,7 @@ end, fill = function(f, d) f.text:SetText(d.text); f:SetScript("OnClick", d.onCl
     if d.button then f.right:SetText(d.button); f.right:SetScript("OnClick", d.onClick); f.right:Show() else f.right:Hide() end
     f.text:SetPoint("BOTTOMRIGHT", d.button and -116 or -10, 6)
     -- a writ order's recipe: over a shut profession window the click opens it first (ProfOpen.lua secure cover)
-    if d.craftSpell then f:HookScript("OnEnter", function(s) if ns.ProfHover then ns.Try("prof hover", ns.ProfHover, s, { kind = "craft", spell = d.craftSpell }) end end) end
+    profCover(f, d.craftSpell)
 end } -- tip: a task's plan / fact details
 
 -- "(for Barbecued Buzzard Wing)": which recipes a bought material is for (a raw item and its dish read alike)
@@ -1347,7 +1356,7 @@ end, fill = function(f, d)
             or (o.kind == "space" or o.kind == "de" or o.kind == "sell") and "Click: open your bags."
             or "Click: map pin and a skull over them."), 0.5, 1, 0.5, true) end
     end)
-    f:HookScript("OnEnter", function(s) if ns.ProfHover then ns.Try("prof hover", ns.ProfHover, s, o) end end) -- a shut profession: the click opens it (ProfOpen.lua)
+    profCover(f, (o.kind == "craft" or o.kind == "make") and o.spell or nil) -- a shut profession: the click opens it (ProfOpen.lua)
 end }
 
 -- a Profit idea: icon, name with badges, what it pays and where to sell; a click opens the recipe (or, at the
@@ -1396,6 +1405,7 @@ end, fill = function(f, d)
         if st and st.posted > 0 then GameTooltip:AddLine(ns.SellThroughText(st), 0.6, 0.85, 1, true) end
         GameTooltip:AddLine(ns.Tr("Click: open the recipe (at the auction: see the item's price). Right-click: add it to your tasks, or its materials to Auctionator."), 0.5, 1, 0.5, true)
     end)
+    profCover(f, not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) and p.spell or nil)
 end }
 
 KINDS.toggle = { h = 26, make = function(f)
@@ -1609,6 +1619,8 @@ KINDS.writtodo = { h = 58, make = function(f)
     f.craft = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); f.craft:SetSize(80, 20); f.craft:SetText("Craft") -- "Undo order" fits
     f.map = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); f.map:SetSize(62, 20); f.map:SetText("Map")
     f.map:SetPoint("TOPRIGHT", -10, -10); f.craft:SetPoint("RIGHT", f.map, "LEFT", -4, 0); f.find:SetPoint("RIGHT", f.craft, "LEFT", -4, 0)
+    f.craft.clickThrough = true -- under the secure cover the cast comes first, then this click orders the writ (ProfOpen.lua)
+    f.craft:SetScript("OnEnter", function(s) if rawget(s, "profO") and ns.ProfHover then ns.Try("prof hover", ns.ProfHover, s, s.profO) end end)
 end, fill = function(f, d)
     local row = d.row
     local item, need = row.item, row.n
@@ -1632,9 +1644,10 @@ end, fill = function(f, d)
         .. ns.Tr(row.place and ("Customer: " .. row.place[1] .. ", " .. (row.place[2] and ns.ZoneName(row.place[2]) or "?")) or "Customer: named on the writ."))
     local atAH = AuctionHouseFrame and AuctionHouseFrame:IsShown()
     f.find:SetShown(got < need and atAH and item > 0); f.find:SetScript("OnClick", function() searchAH(item) end)
-    -- Craft also orders it, so its materials go to Purchases (Orders) and the Quest tab gets its small quest
+    -- Craft also orders it, so its materials go to Purchases (Orders) and it joins the writ quests on top of this tab
     f.craft:SetShown(got < need and spell ~= nil); f.craft:SetText(row.order and "Undo order" or "Craft")
     f.craft:SetScript("OnClick", function() if not row.order then selectRecipe(spell) end; ns.ToggleOrder(row.id) end)
+    f.craft.profO = not row.order and row.state == "craft" and spell and { kind = "craft", spell = spell } or nil
     f.map:SetShown(row.place ~= nil and row.place[3] ~= nil); f.map:SetScript("OnClick", function() pin(row.place[2], row.place[3], row.place[4], row.place[1]) end)
     f:SetScript("OnClick", nil)
     tip(f, function()
@@ -1721,6 +1734,8 @@ end, fill = function(f, d)
         if row.costSrc then GameTooltip:AddLine(row.costSrc == "craft" and "Crafting is cheaper." or "Buying is cheaper.", 0.5, 1, 0.5) end
         GameTooltip:AddLine(atAH0 and "Click: search the item at the auction." or spell0 and "Click: open the recipe in your profession window." or "At the auction: click to search the item.", 0.5, 1, 0.5)
     end)
+    local canCraft = not (atAH0 and item > 0) and row.state == "craft" and spell0 or nil
+    profCover(f.itemB, canCraft)
     f.name:SetText((item > 0 and itemName(item) or "?") .. (n > 1 and (" ×" .. n) or ""))
     f.state:SetText(ns.WritStateText(row))
     local writTxt = row.writ and ("writ ~" .. money(row.writ)) or "writ: not checked"
@@ -2083,7 +2098,6 @@ end
 
 local function routeItems()
     local plan, out = ns.plan, {}
-    if ns.OrderCraftRows then ns.OrderCraftRows(out) end -- your writ orders: what to craft, and the recipe to learn first (Writs.lua)
     local purse = safe(GetMoney)
     if type(purse) == "number" and plan.money and purse < plan.money.cash then -- not enough gold for the whole range: where it runs out
         local spent, reach = 0, plan.from
@@ -2173,6 +2187,7 @@ local function writItems()
     local me = ns.WritMe()
     local rows, sum = ns.WritBoard(ns.Ctx(), me)
     if not rows[1] then return { { kind = "empty", text = "No Craftsman's Writ orders are known yet: this tab fills once order data is collected in game." } } end
+    ns.WritQuestRows(out, rows) -- first: the writs you hold or ordered, as quests apart from leveling (Writs.lua)
     local atAH = AuctionHouseFrame and AuctionHouseFrame:IsShown()
     if not sum.checked then
         out[#out + 1] = { kind = "hint", text = atAH and "Press Check prices: it looks up every writ, the items they ask for and their materials, then ranks the orders." or "Open the Auction House and press Check prices: then this tab ranks today's orders by gold per reputation." }
@@ -2197,7 +2212,6 @@ local function writItems()
             tipText = ns.Tr("Writs you hold, in your bags or your bank. Each line says where the writ is and what's left: get the item, then bring both to the customer.") }
         for _, row in ipairs(mine) do out[#out + 1] = { kind = "writtodo", row = row } end
     end
-    ns.WritRunRows(out, rows) -- the turn-in run (route v2 step 19, Writs.lua)
     -- one section per profession: yours open, the others folded (click the head)
     CraftifyDB.writsOpen = CraftifyDB.writsOpen or {}
     for _, g in ipairs(ns.WritGroups(rows, me)) do
@@ -2512,7 +2526,7 @@ end
 local function questItems()
     local out = {}
     if ns.TaskRows then ns.TaskRows(out) end -- your own tasks first, leveling or mastered (Profit.lua)
-    if ns.WritQuestRows then ns.WritQuestRows(out) end -- each held writ as its own quest (route v2 step 19, Writs.lua)
+    if ns.WritQuestLink then ns.WritQuestLink(out, function() P.tab, P.offset = "writs", 0; P.Render() end) end -- your writs: one line, their quests in Writs
     local jdone = ns.plan and ns.Journey and ns.Journey(ns.plan.line)
     if jdone and jdone.done then -- the finish line: the real bill first
         out[#out + 1] = { kind = "head", text = "Your leveling, the real bill" }
@@ -2714,7 +2728,7 @@ local function questItems()
     -- free skill from what you already have (spare stock, beyond this stage): a hint with a click to the recipe
     for _, u in ipairs(q.useStock or {}) do
         out[#out + 1] = { kind = "hint", h = 34, text = "|cff7fd17f" .. ns.Tr("Use what you have") .. ":|r " .. string.format(ns.Tr("%s: %d crafts from your own stock, ~%d skill for free"), recipeName(u.spell), u.crafts, u.points),
-            onClick = function() selectRecipe(u.spell) end }
+            onClick = function() selectRecipe(u.spell) end, craftSpell = u.spell }
     end
     -- the stages after this one: what each teaches and needs, to farm or put aside ahead
     if q.future and q.future[1] then
@@ -2940,10 +2954,13 @@ local function costItems()
                 .. "  " .. ns.Tr("(the costs above already count it: buying cheap greens, disenchanting them, using or selling the dust)") }
         end
     end
-    if not legacyCache then
-        legacyCache = {}
-        local ctx = ns.Ctx(true)
-        for _, rg in ipairs({ { 1, 150 }, { 150, 225 }, { 225, 300 } }) do
+    legacyCache = legacyCache or {}
+    local ctx -- a tier is planned only when you open it (7 professions x 3 tiers cost ~200 ms in one frame)
+    for i, rg in ipairs({ { 1, 150 }, { 150, 225 }, { 225, 300 } }) do
+        local tier = legacyCache[i] or { from = rg[1], to = rg[2] }
+        legacyCache[i] = tier
+        if P.legacyOpen[rg[2]] and not tier.rows then
+            ctx = ctx or ns.Ctx(true)
             local rows = {}
             for _, line in ipairs(ns.LINES) do
                 if line ~= 185 and line ~= 129 then
@@ -2953,7 +2970,7 @@ local function costItems()
                 end
             end
             table.sort(rows, function(x, y) return x.worst < y.worst end)
-            legacyCache[#legacyCache + 1] = { from = rg[1], to = rg[2], rows = rows }
+            tier.rows = rows
         end
     end
     for _, tier in ipairs(legacyCache) do
@@ -2962,7 +2979,7 @@ local function costItems()
                           tipTitle = "Legacy points", tipText = "Reaching 150, 225 and 300 in a crafting profession gives 1 Legacy point each, for your whole account. These are the professions where that step costs least today. Click to show them.",
                           onClick = function() P.legacyOpen[tier.to] = not open or nil; P.Render() end }
         if open then
-            for k = 1, math.min(3, #tier.rows) do
+            for k = 1, math.min(3, #(tier.rows or {})) do
                 local l = tier.rows[k]
                 out[#out + 1] = { kind = "cost", label = ns.LINE_NAMES[l.line], cash = l.cash, net = l.net, crafts = "", legacy = true,
                                   onClick = function() ns.Select(l.line) end,
@@ -2988,17 +3005,26 @@ local function overviewItems()
     for _, sc in pairs(CraftifyDB.scanned or {}) do if type(sc) == "table" and (sc[2] or 0) > stamp then stamp = sc[2] end end
     local pkey = stamp .. ":" .. tostring(ns.pricesVersion) .. ":" .. tostring(CraftifyDB.sellMode)
     key = key .. fishSkill .. pkey
-    if not overviewCache or overviewCache.key ~= key then
+    if not overviewCache or overviewCache.key ~= key or overviewCache.pending then
         local mine, others = {}, {}
         local ctx, fresh = ns.Ctx(), ns.Ctx(true)
         -- only the profession whose skill moved is planned again (sim QA: every skill-up re-planned all eight)
         local rowOf = overviewCache and overviewCache.pkey == pkey and overviewCache.rowOf or {}
+        -- one new plan per call (each takes ~60 ms): the first open planned all nine at once and froze the game for a
+        -- second. The rest show "…" and follow frame by frame (the caller re-renders); the login warm-up fills them early
+        local budget, pending = 1, false
         for _, line in ipairs(ns.LINES) do
             local s = skills[line]
             local kept = rowOf[line] and rowOf[line].s == sks[line] and rowOf[line].row
             if kept then
                 if s > 0 then mine[#mine + 1] = kept else others[#others + 1] = kept end
+            elseif budget <= 0 then
+                pending = true
+                local wait = { kind = "prof", line = line, me = s > 0 or nil, a = "…", sort = s > 0 and -s or math.huge,
+                               sub = s > 0 and string.format("Skill %d / %d", s, (select(2, ns.Skill(line)))) or "not learned  ·  1–300" }
+                if s > 0 then mine[#mine + 1] = wait else others[#others + 1] = wait end
             elseif s > 0 then
+                budget = budget - 1
                 local cap = ns.DefaultTarget(s)
                 local mx = select(2, ns.Skill(line))
                 local toRank = s < 300 and ns.AddRanks(ns.PlanMoney((ns.LevelPlan(line, s, cap, ctx)), ctx), line, mx, cap) or nil
@@ -3008,17 +3034,20 @@ local function overviewItems()
                     b = toMax and cap < 300 and ("to 300: " .. money(math.max(0, toMax.net))) or nil,
                     tipText = toMax and ("Net cost at today's prices (spend minus what selling the crafts brings back). To 300 you spend " .. money(toMax.cash) .. ".") or nil, sort = -s }
             else
+                budget = budget - 1
                 local m = ns.AddRanks(ns.PlanMoney((ns.LevelPlan(line, 1, 300, fresh)), fresh), line, 0, 300)
                 others[#others + 1] = { kind = "prof", line = line, sub = "not learned  ·  1–300", a = "net " .. money(math.max(0, m.net)), b = "spend " .. money(m.cash),
                     tipText = "Need now " .. money(m.cash) .. " (materials and recipes). Back from selling the crafts ~" .. money(m.back) .. ". After selling it costs you " .. money(m.net) .. ". From scratch, as a new character would; a new profession needs a free slot (2 per character).", sort = m.cash }
             end
-            rowOf[line] = { s = sks[line], row = s > 0 and mine[#mine] or others[#others] }
+            local row = s > 0 and mine[#mine] or others[#others]
+            if row.a ~= "…" then rowOf[line] = { s = sks[line], row = row } end
         end
         table.sort(mine, function(x, y) return x.sort < y.sort end)
         table.sort(others, function(x, y) return x.sort < y.sort end)
         local fish = { kind = "prof", line = ns.FISHING, me = fishSkill > 0, sub = fishSkill > 0 and string.format("Skill %d", fishSkill) or "not learned",
                        a = "~" .. ns.FishCatches(math.max(1, fishSkill), 300) .. " fish to 300", b = "free", tipText = "Costs nothing but time: the Fishing page shows where to fish." }
-        overviewCache = { key = key, pkey = pkey, rowOf = rowOf, mine = mine, others = others, fish = fish }
+        overviewCache = { key = key, pkey = pkey, rowOf = rowOf, mine = mine, others = others, fish = fish, pending = pending or nil }
+        if pending and C_Timer then C_Timer.After(0, function() if P:IsShown() and P.overview then P.Render() end end) end
     end
     local c, out = overviewCache, {}
     out[#out + 1] = { kind = "head", text = "Your professions  ·  today's prices" }
@@ -3032,9 +3061,23 @@ local function overviewItems()
     out[#out + 1] = { kind = "hint", text = "Click a profession (or open its window) to see its route. Gold = what you need up front; net = after selling the crafts." }
     return out
 end
+ns.OverviewItems = overviewItems -- the offline test
 do
     local pricesChanged = ns.PricesChanged
     ns.PricesChanged = function() legacyCache = nil; overviewCache = nil; pricesChanged() end
+end
+-- after login, out of combat and with the panel shut, the overview is planned one profession a second: the first open
+-- then finds it ready instead of planning it on the spot
+local function warmOverview()
+    if P:IsShown() then return end -- open: its own renders plan the rest frame by frame
+    if InCombatLockdown() then return C_Timer.After(5, warmOverview) end
+    local ok = ns.Try("overview warm-up", overviewItems) -- a plan that throws must not retry every second
+    if ok and overviewCache and overviewCache.pending then C_Timer.After(1, warmOverview) end
+end
+do
+    local w = CreateFrame("Frame")
+    w:RegisterEvent("PLAYER_ENTERING_WORLD")
+    w:SetScript("OnEvent", function(self) self:UnregisterAllEvents(); if C_Timer then C_Timer.After(8, warmOverview) end end)
 end
 
 -- ---------- render ----------
@@ -3305,7 +3348,7 @@ local function hookWindow(frame, onShow, onHide)
 end
 
 local function bookShow(book)
-    if InCombatLockdown() or P.closedNow then return end
+    if InCombatLockdown() or P.closedNow or CraftifyDB.autoProf == false then return end -- Settings: not by itself
     local pf = _G.ProfessionsFrame
     if pf and pf:IsShown() then return end -- a recipe window is open: it wins
     P.overview, P.picked = true, false; P.offset = 0
@@ -3323,13 +3366,13 @@ local function profShow(pf)
     if InCombatLockdown() then return end
     if P.tab == "writs" then P.tab = "route" end -- back from the auction: the profession window opens on Leveling
     if pf ~= _G.ProfessionsFrame then -- not the recipe window (Forever can hand us the book here): the overview
-        if P.closedNow then return end
+        if P.closedNow or CraftifyDB.autoProf == false then return end
         P.overview, P.picked = true, false; P.offset = 0
         dockTo(pf, "book"); return
     end
     P.overview = false
     ns.MarkListStart()
-    if P.closedNow then P.ShowReopen(); return end
+    if P.closedNow or CraftifyDB.autoProf == false then P.ShowReopen(); return end -- Settings "Opens by itself": only the button
     dockTo(pf, "dock")
 end
 function P.ShowReopen()
@@ -3370,7 +3413,7 @@ local function ahShow(f)
     -- Settings > Reset window clears CraftifyDB.dock, and with it this spot
     local at = CraftifyDB.dock and CraftifyDB.dock.ahButton
     ahButton:ClearAllPoints(); ahButton:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", at and at[1] or -4, at and at[2] or 2); ahButton:Show()
-    if not (P:IsShown() and P.mode == "ah") and not InCombatLockdown() then pcall(ahButton:GetScript("OnClick"), ahButton, "auto") end -- open on Writs, quietly
+    if CraftifyDB.autoAH ~= false and not (P:IsShown() and P.mode == "ah") and not InCombatLockdown() then pcall(ahButton:GetScript("OnClick"), ahButton, "auto") end -- open on Writs, quietly
 end
 ahButton:SetMovable(true); ahButton:SetClampedToScreen(true); ahButton:RegisterForDrag("LeftButton")
 ahButton:SetScript("OnDragStart", function(b) b:StartMoving() end)
@@ -3482,7 +3525,7 @@ function ns.TrackerUpdate()
     end
     if q.nextObj then lines[1] = "|cffffd100" .. ns.Tr("Now: ") .. "|r" .. line(q.nextObj) end -- the one thing to do now, first and in gold
     for _, o in ipairs(q.objectives) do
-        if not o.done and not o.isNext and o.kind ~= "collect" and o.kind ~= "sell" and #lines < 5 and not (groups[o] and used[groups[o]]) then
+        if not o.done and not o.isNext and o.kind ~= "collect" and o.kind ~= "sell" and (#lines < 5 or o.kind == "rank") and not (groups[o] and used[groups[o]]) then -- the rank always shows
             lines[#lines + 1] = "- " .. line(o)
         end
     end
@@ -3792,7 +3835,7 @@ local function trainerUpdate(opening)
     for _, st in ipairs(ns.plan and ns.plan.steps or {}) do want[st.spell] = true end
     P.trainerIdx = {}
     for i, nm in pairs(names) do local spell = spellByName(nm, want); if spell then P.trainerIdx[spell] = i end end
-    if opening or (P.mode == "trainer" and P:IsShown()) then
+    if (opening and CraftifyDB.autoTrainer ~= false) or (P.mode == "trainer" and P:IsShown()) then
         P.overview, P.picked = false, true
         dockTo(ClassTrainerFrame, "trainer", opening and (ns.BuildQuest and ns.BuildQuest() and "quest" or "route") or nil)
     end

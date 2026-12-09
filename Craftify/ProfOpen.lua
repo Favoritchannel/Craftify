@@ -12,7 +12,8 @@ local function openLine()
     local pf = rawget(_G, "ProfessionsFrame") or rawget(_G, "TradeSkillFrame")
     if not (pf and pf:IsShown()) then return nil end
     local info = C_TradeSkillUI and C_TradeSkillUI.GetBaseProfessionInfo and safe(C_TradeSkillUI.GetBaseProfessionInfo)
-    return type(info) == "table" and info.professionID or nil
+    local id = type(info) == "table" and info.professionID
+    return (type(id) == "number" and id > 0) and id or true -- open, its line not reported yet (0 for a moment): no cover, a 2nd cast would close it
 end
 -- the client's name of the profession spell (what the secure button casts)
 function ns.ProfessionSpellName(line)
@@ -41,6 +42,11 @@ O:SetScript("OnMouseUp", function(self, button)
     if fn then ns.Try("prof right-click", fn, r, "RightButton") end
 end)
 O:SetScript("PreClick", function(self) ns.pendingRecipe = rawget(self, "recipe") end)
+-- a button that also does its own thing (writtodo's Craft orders the writ) gets its click after the cast
+O:SetScript("PostClick", function(self, button)
+    local r = rawget(self, "row"); local fn = button == "LeftButton" and r and rawget(r, "clickThrough") and r:GetScript("OnClick")
+    if fn then ns.pendingRecipe = nil; ns.Try("prof click", fn, r, "LeftButton") end -- its own click did the job: no "click the row again"
+end)
 O:SetScript("OnEnter", function(self) local r = rawget(self, "row"); local fn = r and r:GetScript("OnEnter"); if fn then pcall(fn, r) end end)
 O:SetScript("OnLeave", function(self)
     GameTooltip:Hide()
@@ -54,8 +60,9 @@ function ns.ProfOverlayHide(relayout)
     O:Hide(); O.row = nil
     if relayout and row and C_Timer then
         C_Timer.After(0, function()
-            local fn = row:IsVisible() and row:IsMouseOver() and row:GetScript("OnEnter")
-            if fn then pcall(fn, row) end
+            if not (row:IsVisible() and row:IsMouseOver()) then return end
+            local fn = row:GetScript("OnEnter"); if fn then pcall(fn, row) end -- its tooltip
+            if rawget(row, "profO") then ns.Try("prof hover", ns.ProfHover, row, row.profO) end -- the game's GetScript leaves out HookScript hooks
         end)
     end
 end
@@ -65,12 +72,14 @@ if ns.Panel then ns.Panel:HookScript("OnHide", function() ns.ProfOverlayHide() e
 function ns.ProfHover(row, o)
     if InCombatLockdown() or not (o and (o.kind == "craft" or o.kind == "make") and o.spell) then return end
     local r = ns.RECIPES and ns.RECIPES[o.spell]
-    local line = r and r[1]
+    local line = r and not r.de and r[1] -- a disenchant step is a spell on an item, not the Enchanting window
     local name = ns.ProfessionSpellName(line)
-    if not name or openLine() == line then return end
+    local open = openLine()
+    if not name or open == line or open == true then return end
     local s, us = row:GetEffectiveScale(), UIParent:GetEffectiveScale()
     local l, t, w, h = row:GetLeft(), row:GetTop(), row:GetWidth(), row:GetHeight()
     if type(l) ~= "number" or type(t) ~= "number" or type(s) ~= "number" or type(us) ~= "number" or us == 0 then return end
+    local sk = rawget(row, "skip"); if sk and sk:IsShown() then w = w - 24 end -- the row's "x" stays its own button
     O:ClearAllPoints()
     O:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * s / us, t * s / us)
     O:SetSize(w * s / us, h * s / us)

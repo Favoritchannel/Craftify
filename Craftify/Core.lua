@@ -527,8 +527,11 @@ function ns.PriceTip(tt, id)
 end
 local function keepAuctionator(id, need)
     local a, seen = ns.AuctionatorRecent(id)
-    if a then CraftifyDB.scanned[id] = { a, seen or time(), "a", nil, ns.AuctionatorSupply(id), need } end
-    return a
+    if not a then return nil end
+    local old = CraftifyDB.scanned[id] -- changed: a price the plan hasn't used yet (new, different, or the old one had gone stale)
+    local changed = type(old) ~= "table" or old[1] ~= a or old[3] ~= "a" or time() - (old[2] or 0) > ns.FRESH
+    CraftifyDB.scanned[id] = { a, seen or time(), "a", nil, ns.AuctionatorSupply(id), need }
+    return a, changed
 end
 function ns.ExternalSource()
     if Auctionator and Auctionator.API and Auctionator.API.v1 then return "Auctionator" end
@@ -1268,11 +1271,15 @@ function ns.PullAuctionator()
     end
     for _, id in ipairs(ns.WritNet()) do add(id) end -- W6 first: a writ found there joins the scan list below
     if ns.WritScanList and ns.WritMe then local w = ns.WritScanList(ns.Ctx(), ns.WritMe()); for _, id in ipairs(w) do add(id) end end
-    local n = 0
+    local n, changed = 0, 0
     for _, id in ipairs(ids) do
-        if keepAuctionator(id, need[id]) then n = n + 1 end
+        local a, ch = keepAuctionator(id, need[id])
+        if a then n = n + 1 end
+        if ch then changed = changed + 1 end
     end
     if n > 0 then CraftifyDB.auctionatorAt = time() end
+    -- Auctionator writes after every search: re-plan only when a price we use moved (a full re-plan is 20-130 ms)
+    if changed == 0 then ns.Changed(); return n end
     ns.PricesChanged()
     if ns.plan then ns.Recalc() else ns.Changed() end
     return n

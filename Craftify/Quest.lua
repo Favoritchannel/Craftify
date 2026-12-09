@@ -696,6 +696,12 @@ buildQuest = function(me)
         if n > 0 then
             sold[r[2]] = true
             local each, where = plan.ctx.sellWhere(r[2])
+            -- the auction takes only its share of a day's sales (ns.Refund, as the plan counts it); the rest is a vendor's price
+            if each and where == "ah" and ns.Refund then
+                local total, _, ah = ns.Refund(r[2], n, plan.ctx)
+                each = total / n
+                if (ah or 0) == 0 then where = "vendor" end
+            end
             -- leftovers the route no longer needs: "the auction" when it pays clearly more, even with "vendor only" (that
             -- setting is about planning
             local vendor = plan.ctx.vendorSell(r[2]) or 0
@@ -824,7 +830,7 @@ buildQuest = function(me)
     for _, c in ipairs(ns.RANK_CAPS) do if c < q.chapter.to then q.chapter.from = c end end -- "225 - 225" with a 225 target
     q.chapter.from = q.chapter.from or 1
     -- hand the chapter in only on its LAST stage (this stage reaches the cap); before that it's just in "next stages"
-    if q.chapter.to < plan.to and q.chapter.to < 300 and not rankNow and q.to >= q.chapter.to then
+    if q.chapter.to == chapterTo and q.chapter.to < 300 and not rankNow and q.to >= q.chapter.to then -- a target below the cap hands nothing in
         local nc = capAbove(q.chapter.to)
         local t = nc and ns.NearestTrainers and ns.NearestTrainers(plan.line, nc, 1, nil, nc)[1]
         -- the rank also needs a character level (Journeyman 10, Expert 20, Artisan 35): say so, or it's a dead end (review)
@@ -937,9 +943,9 @@ buildQuest = function(me)
         o.order = i; o.st = stepIdx(o); o.rk = (o.kind == "rank" and o.special and o.special.kind == "quest") and 4.5 or o.topUp and RANK.craft + 0.5 or later and RANK.craft - 0.5 or RANK[o.kind] -- a rank quest: after its shopping
         o.grp = o.ended and 0 or o.kind == "sell" and 6 or (o.kind == "turnin" or o.kind == "collect") and 5 or o.topUp and 4
             or (o.kind == "craft" or o.kind == "make" or later) and 3 or here(o) + 1
-        -- at the cap the rank blocks every point: buy here -> learn it (here: after this town's
-        -- errands; elsewhere: the first row of the trip) -> craft
-        if o.kind == "rank" and not o.special and cap > 0 and skill >= cap then o.st, o.rk = here(o) == 0 and #seg + 2 or 0, 9 end
+        -- at the cap the rank blocks every point: its trainer here -> the first row (a player at 225/225: "it doesn't send me to
+        -- the next rank"); elsewhere -> buy here, then the trip's first row -> craft
+        if o.kind == "rank" and not o.special and cap > 0 and skill >= cap then o.st, o.rk = here(o) == 0 and -2 or 0, 9 end
         if o.leaveFrom and o.grp == 2 and not (o.npc and farT and o.npc.zone == farT[3]) then o.st = -1 end -- another town's buy before the far trip
     end
     table.sort(O, function(a, b)

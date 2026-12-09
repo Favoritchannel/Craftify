@@ -40,11 +40,17 @@ end
 -- shortcut: the training costs are classic's from memory (not in the world DB); refine from the trainer window when seen.
 local DOCTORS = { { "Doctor Gregory Victor", 300, "Arathi Highlands", 73.4, 36.9, "H", 12920 }, { "Doctor Gustaf VanHowzen", 300, "Dustwallow Marsh", 67.8, 49.0, "A", 12939 } }
 if ns.TRAINERS and ns.TRAINERS[129] then for _, d in ipairs(DOCTORS) do d.doctor = true; table.insert(ns.TRAINERS[129], d) end end
+-- Annora teaches Artisan Enchanting inside Uldaman; the world DB list left her out (an instance NPC), so the Artisan rank and
+-- the 230-250 recipes had no trainer. Her place: Uldaman's back door, Badlands 66, 43
+if ns.TRAINERS and ns.TRAINERS[333] and ns.RANK_TEACHERS and ns.RANK_TEACHERS[333] then
+    table.insert(ns.TRAINERS[333], { "Annora", 300, "Badlands", 66.0, 43.0, "N", 11073 })
+    ns.RANK_TEACHERS[333][300] = { 11073 }
+end
 local BANDAGE_COST = { [8545] = 10000, [14529] = 20000, [14530] = 40000 } -- by the bandage made (Heavy Mageweave, Runecloth, Heavy Runecloth)
 for spell, r in pairs(ns.RECIPES or {}) do
     local cost = r[1] == 129 and BANDAGE_COST[r[2]]
-    if cost and r[8] ~= "t" then
-        r[8], r[9] = "t", cost
+    if cost then -- (the client data may already call them trainer recipes: the doctors still teach them)
+        if r[8] ~= "t" then r[8], r[9] = "t", cost end
         if ns.TEACHES then ns.TEACHES[spell] = { 12920, 12939 } end
     end
     -- (Data_Recipes.lua is the Forever client's data, synced by tools/sync_recipes.py: skills, colours, sources, reagents)
@@ -102,6 +108,12 @@ end
 for spell, grey in pairs({ [1257426] = 145, [1257427] = 145, [1257428] = 145, [1257429] = 145, [1257430] = 145, [1257431] = 145, [1229737] = 5 }) do
     local r = ns.RECIPES and ns.RECIPES[spell]
     if r then r[7] = grey; r[5], r[6] = math.min(r[5], grey), math.min(r[6], grey); if r[8] == "s" then r[4], r[5], r[6] = 1, 1, 3 end end
+end
+
+-- blacksmith plans the data filed under leatherworking (the plans need Blacksmithing in the world DB)
+for _, spell in ipairs({ 16650, 16661, 16728, 16746, 23628, 23629 }) do
+    local r = ns.RECIPES and ns.RECIPES[spell]
+    if r then r[1] = 164 end
 end
 
 -- the tools each craft needs and the crafts with a cooldown come from the data build (Data_Tools.lua, loaded next)

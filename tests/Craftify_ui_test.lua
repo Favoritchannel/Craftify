@@ -240,6 +240,17 @@ fire("TRAINER_SHOW"); runTimers()
 check(ns.Panel:IsShown() and ns.Panel.mode == "trainer" and ns.Panel.tab == "quest", "trainer: our panel opens on the quest, docked to it")
 fire("TRAINER_CLOSED"); ClassTrainerFrame:Hide()
 check(not ns.Panel:IsShown(), "trainer closed: the panel closes with it")
+-- Settings "Opens by itself": unticked, the auction and the trainer keep the panel shut (the AH button stays)
+do
+    CraftifyDB.autoAH, CraftifyDB.autoTrainer = false, false
+    AuctionHouseFrame:Hide(); ns.Panel:Hide(); AuctionHouseFrame:Show(); fire("AUCTION_HOUSE_SHOW")
+    local ah = not ns.Panel:IsShown() and CraftifyAHButton:IsShown()
+    AuctionHouseFrame:Hide(); ClassTrainerFrame:Show(); fire("TRAINER_SHOW"); runTimers()
+    local tr = not ns.Panel:IsShown()
+    fire("TRAINER_CLOSED"); ClassTrainerFrame:Hide()
+    CraftifyDB.autoAH, CraftifyDB.autoTrainer = nil, nil
+    check(ah and tr, "Opens by itself unticked: no panel at the auction (button stays) or the trainer")
+end
 -- 5. regressions from the testers
 do
     -- skill with the profession window closed: GetProfessions has holes, cooking sits in slot 5
@@ -438,7 +449,7 @@ do
     ns.PricesChanged()
     P:Hide(); ProfessionsBookFrame = frame()
     if ProfessionsFrame then ProfessionsFrame:Hide() end -- the recipe window closed: the book shows the overview
-    fire("ADDON_LOADED", "Blizzard_ProfessionsBook"); ProfessionsBookFrame:Show()
+    fire("ADDON_LOADED", "Blizzard_ProfessionsBook"); ProfessionsBookFrame:Show(); runTimers() -- the overview plans one profession a frame
     local kinds, mine = {}, nil
     for _, r in ipairs(P.lastRows) do kinds[r.kind] = (kinds[r.kind] or 0) + 1 end
     check(P:IsShown() and P.mode == "book" and P.overview and (kinds.prof or 0) >= 8 and ns.lastError == nil, "Professions book: overview with " .. (kinds.prof or 0) .. " professions " .. tostring(ns.lastError))
@@ -450,7 +461,7 @@ do
     ns.ShowAlone(); check(P.overview and ns.lastError == nil, "/craftpath opens Every profession")
     P.all._scripts.OnClick(P.all); check(not P.overview, "Back: the profession")
     P.all._scripts.OnClick(P.all); check(P.overview, "All: the overview again"); P.all._scripts.OnClick(P.all)
-    ns.SetLang("ru"); P.overview = true; P.Render(); check(ns.lastError == nil and P.title._text == "Профессии", "RU overview"); ns.SetLang("en"); P.overview = false
+    ns.SetLang("ru"); P.overview = true; P.Render(); runTimers(); check(ns.lastError == nil and P.title._text == "Профессии", "RU overview"); ns.SetLang("en"); P.overview = false
 end
 -- 13. click a craft: selected in the game's profession window (list first, then the window's search, then OpenRecipe)
 do
@@ -769,9 +780,22 @@ if WRITS_ON then
         ns.ToggleOrder(pick.id); P.tab = "shop"; P.Render()
     end
     local qrow
-    for _, d in ipairs(ns.QuestItems()) do if d.kind == "hint" and d.text:find(ns.ClientItemName(pick.item), 1, true) then qrow = d end end
+    local wq = {}; ns.WritQuestRows(wq)
+    for _, d in ipairs(wq) do if d.kind == "hint" and d.text:find(ns.ClientItemName(pick.item), 1, true) then qrow = d end end
     check(qrow and qrow.text:find("craft it: 0/") and qrow.text:find("Materials: ", 1, true) and qrow.text:find("Turn in: ", 1, true)
-        and (pick.state ~= "learn" or (qrow.text:find("Learn the recipe", 1, true) and qrow.onClick ~= nil)), "Quest: the writ's small quest (" .. pick.state .. "): " .. tostring(qrow and qrow.text))
+        and (pick.state ~= "learn" or (qrow.text:find("Learn the recipe", 1, true) and qrow.onClick ~= nil)), "Writs: the writ's small quest (" .. pick.state .. "): " .. tostring(qrow and qrow.text))
+    do -- the Quest tab keeps leveling whole: one line for the writs, its click opens the Writs tab with their quests on top
+        local link, mixed
+        for _, d in ipairs(ns.QuestItems()) do
+            if d.kind == "hint" and d.text:find("Writs · ", 1, true) and d.onClick then link = d end
+            if d ~= link and d.kind == "hint" and d.text:find("Turn in: ", 1, true) then mixed = d.text end
+        end
+        check(link and not mixed and link.text:find("1 in progress", 1, true), "Quest: one writ line, no writ steps mixed in: " .. tostring(link and link.text or mixed))
+        P.tab = "quest"; link.onClick()
+        local top
+        for _, r in ipairs(P.lastRows) do if r.kind == "head" then top = top or r.d.text end end
+        check(ns.lastError == nil and P.tab == "writs" and top and top:find("to hand in", 1, true), "its click opens Writs, the writ quests first: " .. tostring(top))
+    end
     do -- every order row is clickable with the item's info: a known recipe opens (shut window: secure cover first)
         GameTooltip:ClearLines(); local okTip = pcall(qrow.tip); check(okTip and qrow.onClick ~= nil, "Quest: the order row has a click and an item tooltip")
         local saved, picked = ns.SelectRecipe, nil
@@ -782,10 +806,9 @@ if WRITS_ON then
         ns.SelectRecipe = saved
         GameTooltip:ClearLines(); check(pcall(ns.OrderTip, fake), "the order tooltip draws for a known recipe")
     end
-    local lv = {}; ns.OrderCraftRows(lv)
-    check(lv[1] and lv[1].text == "Orders: craft" and lv[2].text:find(pick.state == "learn" and "Learn the recipe" or "craft it", 1, true), "Leveling: Orders: craft with its recipe step: " .. tostring(lv[2] and lv[2].text))
-    check(lv[2].text:find("|T", 1, true) and lv[2].text:find("materials ", 1, true), "Leveling: an order shows its icon and materials in bags: " .. tostring(lv[2].text))
     P.tab = "route"; P.Render(); check(ns.lastError == nil, "Leveling renders with an order " .. tostring(ns.lastError))
+    do local mixed; for _, r in ipairs(P.lastRows) do if r.kind == "head" and r.d.text == "Orders: craft" then mixed = true end end
+       check(not mixed, "Leveling: no order rows between the route steps") end
     local tl = {}; ns.WritTrackerLines(tl)
     check(tl[1] and tl[1]:find("Writ", 1, true) and (tl[1]:find("buy materials", 1, true) or tl[1]:find("craft it", 1, true) or pick.state == "learn" and tl[1]:find("Learn the recipe", 1, true)), "tracker: the writ's next step: " .. tostring(tl[1]))
     do -- an unknown recipe a vendor sells: the task names the vendor and the place (click: map pin)
@@ -1242,6 +1265,15 @@ do
     local ok = #ps > 5 and ps[1][1] == 1
     for i = 2, #ps do ok = ok and ps[i][1] == ps[i - 1][2] and ps[i][2] > ps[i][1] end
     check(ok and ps[#ps][2] >= 250, "plain plan: " .. #ps .. " steps, contiguous from 1 to " .. (ps[#ps] and ps[#ps][2] or 0))
+    -- lag fix: a closed Legacy tier plans nothing; opening it lists its cheapest professions
+    local calls, saveLP = 0, ns.LevelPlan
+    ns.PricesChanged(); P.legacyOpen = {}
+    ns.LevelPlan = function(...) calls = calls + 1; return saveLP(...) end
+    P.Render(); local closed = calls
+    P.legacyOpen[150] = true; calls = 0; P.Render(); local opened = calls
+    calls = 0; P.Render(); local again = calls
+    ns.LevelPlan = saveLP; P.legacyOpen = {}
+    check(ns.lastError == nil and opened >= 6 and again == 0 and closed < opened, "Costs: Legacy tiers plan only when opened (closed " .. closed .. ", open " .. opened .. ", again " .. again .. ")")
 end
 -- 25j. the arrow / minimap pin text for a rank names the profession
 do
@@ -1614,15 +1646,17 @@ do
         local P, saveLP, saveGPI, calls = ns.Panel, ns.LevelPlan, GetProfessionInfo, 0
         local sk = 140
         GetProfessionInfo = function() return "Tailoring", 0, sk, 150, 0, 0, 197 end
-        P:Show(); P.overview = true; P.lastError = nil; P.Render()
+        P:Show(); P.overview = true; P.lastError = nil; P.Render(); runTimers()
         ns.LevelPlan = function(...) calls = calls + 1; return saveLP(...) end
         sk = 141; P.Render()
         local one = calls
         calls = 0; CraftifyDB.scanned[2589] = { 7, NOW + 5 }; P.Render()
+        local frame1 = calls -- one plan a frame (the first open froze the game planning all nine)
+        runTimers()
         local all = calls
         ns.LevelPlan, GetProfessionInfo = saveLP, saveGPI
         CraftifyDB.scanned[2589] = nil; P.overview = false
-        check(one >= 1 and one <= 3 and all >= 8, "overview: a skill-up re-plans one profession (" .. one .. " plans), a new scan all (" .. all .. ")")
+        check(one >= 1 and one <= 3 and frame1 <= 2 and all >= 8, "overview: a skill-up re-plans one profession (" .. one .. " plans), a new scan all (" .. all .. "), at most one profession a frame (" .. frame1 .. ")")
     end
     C_Map.GetBestMapForUnit = oldMap
     CraftifyDB.trainerSaw = nil
@@ -1734,10 +1768,10 @@ do
     P:Show(); P.gear._scripts.OnClick(P.gear)
     check(P.settings:IsShown(), "the gear opens the settings")
     local S = P.settings
-    S.Refresh(); P.overview = true; P.Render()
+    S.Refresh(); P.overview = true; P.Render(); runTimers()
     -- 350: +1 row for "Disenchant info in tooltips" (T1); 385: +1 row "Font" and its 16 px preview line (T6), both
     -- columns were full and the preview must sit under the picker it previews
-    check(S._h < 385 and CraftifyDB.enchantBtn == nil, "compact settings (" .. S._h .. " px, was ~990); enchant button off by default")
+    check(S._h < 420 and CraftifyDB.enchantBtn == nil, "compact settings (" .. S._h .. " px, was ~990); enchant button off by default") -- 2.1.3: +1 section, "Opens by itself"
     check(ns.lastError == nil and P.listTop == 72, "overview list from 72 (no empty space)")
     P.gear._scripts.OnClick(P.gear); check(not P.settings:IsShown(), "and closes them"); P.overview = false
 end
@@ -2032,7 +2066,7 @@ do
         P.tab = tab; P.offset = 0; P.Render()
         check(ns.lastError == nil, "Alliance: tab " .. tab .. " renders " .. tostring(ns.lastError))
     end
-    P.overview = true; P.Render(); check(ns.lastError == nil, "Alliance: overview renders")
+    P.overview = true; P.Render(); runTimers(); check(ns.lastError == nil, "Alliance: overview renders")
     UnitFactionGroup, GetRealZoneText = saveFaction, saveZone
     ns.plan = nil; CraftifyCharDB.route = {}; P.picked = nil; P.overview = false
 end
@@ -2383,6 +2417,16 @@ do
     local fixed = fonts[lines[2]] == ns.FONT.body and fonts[lines[3]] == ns.FONT.body and fonts[lines[1]] == nil
     ns.TipFontReset()
     check(fixed and fonts[lines[2]] == "tip_en.ttf", "RU lines in an English tooltip font: ours switch to a Cyrillic font, then back")
+    do -- a monster's tooltip too (Farm.lua): its drop lines were boxes on an English client
+        local n, saveNeed, saveNpc = 1, ns.farmNeed, ns.NpcID
+        tt.NumLines = function() return n end
+        tt.AddLine = function() n = n + 1 end
+        ns.farmNeed, ns.NpcID = { [3] = { { item = 2589, chance = 38, left = 35, buy = true } } }, function() return 3 end
+        ns.MonsterTipLines(tt, "mouseover")
+        local mon = n == 3 and fonts[lines[2]] == ns.FONT.body and fonts[lines[3]] == ns.FONT.body
+        ns.TipFontReset(); ns.farmNeed, ns.NpcID = saveNeed, saveNpc
+        check(mon, "RU drop lines in a monster's tooltip get the Cyrillic font (" .. n .. " " .. tostring(fonts[lines[2]]) .. ")")
+    end
     CraftifyDB.lang, ns.FontMissing = saveLang, saveMiss
     for i = 1, 3 do _G["CraftifyTipTestTextLeft" .. i] = nil end
 end
@@ -3343,7 +3387,7 @@ if CP_FIT_OUT then
         for _, tab in ipairs({ "quest", "route", "shop", "writs", "rep", "rare", "costs", "profit" }) do
             P.tab = tab; P.offset = 0; P.overview = false; pcall(P.Render); dump(lang, tab)
         end
-        P.overview = true; pcall(P.Render); dump(lang, "all"); P.overview = false
+        P.overview = true; pcall(P.Render); runTimers(); dump(lang, "all"); P.overview = false
         do -- whole route with this stage bought: the stage / later split and its hint
             for _ = 1, 2 do -- twice: holding the stage's materials can move the stage itself
                 ns.questCache = nil
@@ -4359,7 +4403,7 @@ do
     ns.planOf = savePlanOf
     local a = ns.CooldownValue(17187, ns.Ctx())
     check(a and (a.week == nil or a.week == a.profit * 3), "arcanite: a 2-day cooldown counts 3 uses a week")
-    P.overview = true; ns.lastError = nil; P.Render()
+    P.overview = true; ns.lastError = nil; P.Render(); runTimers()
     local ov
     for _, d in ipairs(P.lastItems or {}) do if d.kind == "head" and d.text == "Cooldowns" then ov = d end end
     check(ns.lastError == nil and ov and ov.tipText:find("Mooncloth: AH", 1, true), "overview: a Cooldowns line with the values in its tooltip " .. tostring(ns.lastError))
@@ -4604,13 +4648,46 @@ do
     ns.SetLang("en")
     q, rank, lastHere, firstCraft = rankCase(150, 150)
     ro = rank and q.objectives[rank]
-    check(ro and ro.npc and ro.npc.zone == "Undercity" and rank > lastHere and firstCraft and rank < firstCraft and not q.rankTrip,
-        string.format("150/150, Expert here (%s): after this town's errands (%d), rank %s, crafts from %s", ro and ro.npc and ro.npc.name or "-", lastHere, tostring(rank), tostring(firstCraft)))
+    check(ro and ro.npc and ro.npc.zone == "Undercity" and ro.isNext and rank < lastHere and firstCraft and rank < firstCraft and not q.rankTrip,
+        string.format("150/150, Expert here (%s): the rank leads (row %s, this town's errands to %d), crafts from %s", ro and ro.npc and ro.npc.name or "-", tostring(rank), lastHere, tostring(firstCraft)))
     q, rank, lastHere, firstCraft = rankCase(145, 150)
     ro = rank and q.objectives[rank]
     check(ro and ro.grp == 1 and ro.npc.zone == "Undercity" and firstCraft and rank < firstCraft and not q.rankTrip,
         "145/150: the rank is an errand on this trip, before the crafts (" .. tostring(rank) .. " < " .. tostring(firstCraft) .. ")")
     GetProfessionInfo, CraftifyCharDB.known, CraftifyCharDB.route, CraftifyCharDB.quest, ns.HereZone, ns.Faction = saveGP, saveKnown, saveRoute, saveQuest, saveHZ, saveF
+    ns.questCache = nil
+end
+-- 95b. the next rank is never hidden (a player: "levelled me to 225, then it doesn't send me on to learn the next rank"):
+--      (1) at the cap, its trainer in this town: the rank is the Now row; (2) its trainer far away: the tracker names it
+--      from the first purchase on; (3) the stage before the cap (target = the cap) ends with the hand-in at the next
+--      rank's trainer; (4) Artisan Enchanting has a trainer (Annora, Uldaman)
+do
+    local saveGP, saveKnown, saveRoute, saveQuest, saveHZ, saveF, saveTrack = GetProfessionInfo, CraftifyCharDB.known, CraftifyCharDB.route, CraftifyCharDB.quest, ns.HereZone, ns.Faction, CraftifyCharDB.track
+    ns.HereZone, ns.Faction = function() return "Undercity" end, function() return "H" end
+    local function quest(line, sk, mx, target, live)
+        GetProfessionInfo = function() return "Prof", 0, sk, mx, 0, 0, line end
+        CraftifyCharDB.route, CraftifyCharDB.quest, CraftifyCharDB.known = {}, nil, {}
+        ns.plan = nil; ns.Select(line); ns.SetTarget(target); ns.questCache = nil
+        for _, s in ipairs(ns.plan.steps) do CraftifyCharDB.known[s.spell] = true end
+        if live then return ns.BuildQuest() end
+        return ns.BuildQuest({ skill = sk, max = mx, level = 60, zone = "Undercity", faction = "H", known = CraftifyCharDB.known,
+                               have = function() return 0 end, owned = function() return 0 end, inMail = function() return 0 end, inBags = function() return 0 end })
+    end
+    local function row(q, kind) for _, o in ipairs(q.objectives) do if o.kind == kind then return o end end end
+    local q = quest(171, 150, 150, 300) -- Expert from Doctor Herbert Halsey, Undercity
+    check(q.nextObj and q.nextObj.kind == "rank" and q.nextObj.npc and q.nextObj.npc.zone == "Undercity",
+        "150/150, Expert here: Now = " .. (q.nextObj and ns.QuestText(q.nextObj) or "nothing"))
+    CraftifyCharDB.track = true
+    q = quest(171, 225, 225, 300, true); ns.TrackerUpdate() -- Artisan only at Rogvar: buy here first, the rank on the tracker
+    local body = CraftifyTracker.body:GetText() or ""
+    check(q.rankTrip and body:find("Artisan", 1, true) and body:find("Rogvar", 1, true), "225/225, Artisan far: the tracker names the rank: " .. body:gsub("\n", " | "))
+    q = quest(171, 224, 225, 225) -- the default target is the cap: the last stage still says where the next rank is
+    local t = row(q, "turnin")
+    check(q.to == 225 and t and t.cap == 300 and t.npc and t.npc.name == "Rogvar", "224/225 (target 225): hand-in at " .. tostring(t and t.npc and t.npc.name))
+    q = quest(333, 225, 225, 300)
+    local r = row(q, "rank")
+    check(r and r.npc and r.npc.name == "Annora" and r.npc.zone == "Badlands", "Enchanting 225/225: Artisan from " .. tostring(r and r.npc and r.npc.name))
+    GetProfessionInfo, CraftifyCharDB.known, CraftifyCharDB.route, CraftifyCharDB.quest, ns.HereZone, ns.Faction, CraftifyCharDB.track = saveGP, saveKnown, saveRoute, saveQuest, saveHZ, saveF, saveTrack
     ns.questCache = nil
 end
 -- 96. auction sell advice for leftovers
@@ -5721,7 +5798,7 @@ do
             end
         end
         P.mode = "alone"
-        P.overview = true; step(tag .. " overview", P.Render); hovers(); P.overview = false
+        P.overview = true; step(tag .. " overview", P.Render); runTimers(); hovers(); P.overview = false
         step(tag .. " tracker", ns.TrackerUpdate)
         step(tag .. " settings", function() P.settings:Show(); P.settings.Refresh(); P.settings:Hide() end)
         step(tag .. " report", function() ns.ReportShow(); CraftifyReport:Hide() end)
@@ -6704,6 +6781,23 @@ do
     local onBoard = false
     for _, r in ipairs((ns.WritBoard(ns.Ctx(), ns.WritMe()))) do if r.id == newId then onBoard = true end end
     check(found[1] == newId and onBoard and CraftifyDB.scanned[newId] and CraftifyDB.scanned[newId][1] == 5000, "W6: an unseen writ id from Auctionator's scan appears on the board with its price")
+    -- lag fix: Auctionator writes after every search; the same prices again must not re-plan, a moved one must
+    local v0 = ns.pricesVersion
+    ns.PullAuctionator()
+    local same = ns.pricesVersion == v0
+    local savePrice = Auctionator.API.v1.GetAuctionPriceByItemID
+    Auctionator.API.v1.GetAuctionPriceByItemID = function(_, id) if id == newId then return 6000 end end
+    ns.PullAuctionator()
+    Auctionator.API.v1.GetAuctionPriceByItemID = savePrice
+    check(same and ns.pricesVersion == v0 + 1, "Auctionator pull: unchanged prices keep the plan, a moved price re-plans")
+    -- lag fix: the disenchant rows are built once per price version
+    local band = ns.DE_BANDS[1]
+    local r1, r2 = ns.DERows(band, ns.Ctx().live), nil
+    local live = ns.Ctx().live
+    r1, r2 = ns.DERows(band, live), ns.DERows(band, live)
+    ns.PricesChanged()
+    local r3 = ns.DERows(band, live)
+    check(r1 == r2 and r3 ~= r1 and #r3 == #r1, "disenchant rows: memo per price version")
     -- Auctionator's own database update pulls prices in without a /reload, once per burst
     local dbcb, pulls, savePull = nil, 0, ns.PullAuctionator
     Auctionator.API.v1.RegisterForDBUpdate = function(who, cb) if who == "Craftify" then dbcb = cb end end
@@ -6756,8 +6850,8 @@ do
     local keep = {}
     for _, z in ipairs(r3) do if z ~= "Stranglethorn Vale" then keep[#keep + 1] = z end end
     check(r1 == r2 and #r3 == #run() and table.concat(keep, ",") == r1 and #r3 == select(2, r1:gsub(",", "")) + 2, "writ run: same inputs -> same run (" .. r1 .. "); a held order added -> insertion only (" .. table.concat(r3, ",") .. ")")
-    -- a held writ is its own quest in the Quest tab
-    local items = ns.QuestItems()
+    -- a held writ is its own quest at the top of the Writs tab
+    local items = {}; ns.WritQuestRows(items)
     local head, rowsW = false, 0
     for _, d in ipairs(items) do
         if d.kind == "head" and d.text and d.text:find("Writs", 1, true) then head = true end
@@ -6809,13 +6903,14 @@ do
         local P = ns.Panel
         local tab0 = P.tab
         out[4].onClick(); local t4 = P.tab
-        out[5].onClick(); local t5 = P.tab
+        if out[5].onClick then out[5].onClick() end; local t5 = P.tab
         P.tab = tab0
         check(#out == 6 and out[1].text:find("^1%. Learn") and out[4].text:find("^4%. Auction") and out[5].text:find("^5%. Craft: 3") and out[6].text:find("^6%. Hand in: ")
-            and pinned == "Orgrimmar" and t4 == "shop" and t5 == "route", "order plan rows: learn x3, auction, craft, hand in; each answers a click")
-        local items, seen = ns.QuestItems(), false
+            and pinned == "Orgrimmar" and t4 == "shop" and t5 == t4 and not out[5].onClick, "order plan rows: learn x3, auction, craft, hand in; craft stays on the writs below")
+        local items, seen = {}, false
+        ns.WritQuestRows(items)
         for _, d in ipairs(items) do if d.kind == "hint" and d.text and d.text:find("^1%. Learn") then seen = true end end
-        check(seen, "the Quest tab carries the order plan")
+        check(seen, "the Writs tab's writ quests carry the order plan")
         -- kept: moving on never re-orders the cities
         ns.HereZone = function() return "Thunder Bluff" end
         local order2, _, _, _, plan2 = ns.WritRun(board())
@@ -7470,6 +7565,53 @@ do
     check(rows > 2000 and not dead, "every open quest row answers a click (" .. rows .. " rows, 8 professions): " .. tostring(dead))
     check(ns.QuestAct({ kind = "space", need = 10, got = 2 }) and ns.QuestAct({ kind = "pattern", id = 14486 }) and ns.QuestAct({ kind = "sell", id = 2589, need = 5 }),
         "bag room, a pattern with no seller and a sale row: a click opens the bags or Shopping")
+end
+-- the profession cover (ProfOpen.lua): every row that opens a recipe raises it over a shut window; never over the right
+-- window that reports its line late (a 2nd cast closes it); never for a disenchant step (a spell on an item)
+do
+    local O, P = ns.ProfOverlay, ns.Panel
+    local function placed(row)
+        row.GetLeft = function() return 100 end; row.GetTop = function() return 500 end
+        row.GetWidth = function() return 400 end; row.GetHeight = function() return 22 end
+        row.GetEffectiveScale = function() return 1 end
+        return row
+    end
+    local saveUS, savePF, saveBase = UIParent.GetEffectiveScale, ProfessionsFrame, C_TradeSkillUI.GetBaseProfessionInfo
+    UIParent.GetEffectiveScale = function() return 1 end
+    local tailor; for s, r in pairs(ns.RECIPES) do if r[1] == 197 and r[8] == "t" and (not tailor or s < tailor) then tailor = s end end
+    ProfessionsFrame = frame(); ProfessionsFrame:Hide()
+    O:Hide(); ns.ProfHover(placed(frame()), { kind = "craft", spell = 13262 })
+    check(not O:IsShown(), "cover: a disenchant step never casts Enchanting")
+    O:Hide(); ns.ProfHover(placed(frame()), { kind = "craft", spell = tailor })
+    check(O:IsShown(), "cover: a craft row over a shut window")
+    ProfessionsFrame:Show()
+    for _, info in ipairs({ { professionID = 0 }, false }) do
+        C_TradeSkillUI.GetBaseProfessionInfo = function() return info or nil end
+        O:Hide(); ns.ProfHover(placed(frame()), { kind = "craft", spell = tailor })
+        check(not O:IsShown(), "cover: none over an open window that reports no line yet (" .. tostring(info and 0 or nil) .. ")")
+    end
+    C_TradeSkillUI.GetBaseProfessionInfo = saveBase
+    ProfessionsFrame:Hide()
+    local cover, saveKnown = {}, CraftifyCharDB.known
+    CraftifyCharDB.known = {}
+    for _, st in ipairs(ns.plan.steps) do CraftifyCharDB.known[st.spell] = true end
+    for _, tab in ipairs({ "route", "writs" }) do
+        P.mode = "alone"; P.tab, P.offset, P.overview = tab, 0, false
+        P:Show(); pcall(P.Render)
+        for _, r in ipairs(P.lastRows) do
+            local f = r.frame
+            if f and rawget(f, "profO") then
+                placed(f); O:Hide()
+                local fn = f:GetScript("OnEnter"); if fn then pcall(fn, f) end
+                if O:IsShown() then cover[r.kind] = true end
+            end
+        end
+    end
+    local ks = {}; for k in pairs(cover) do ks[#ks + 1] = k end; table.sort(ks)
+    check(cover.now, "cover: a known recipe's NOW card raises it over a shut window (" .. table.concat(ks, ",") .. ")")
+    CraftifyCharDB.known = saveKnown
+    O:Hide()
+    ProfessionsFrame, UIParent.GetEffectiveScale = savePF, saveUS
 end
 io.write("ALL PASSED" .. string.char(10))
 

@@ -112,13 +112,16 @@ local function tooltipLines(tt, unit)
     local list = id and ns.farmNeed[id]
     if not list then return end
     local line = ns.plan and ns.LINE_NAMES and ns.LINE_NAMES[ns.plan.line]
+    local from = (tonumber((safe(tt.NumLines, tt))) or 0) + 1
     for _, n in ipairs(list) do
         local item, ch = ns.ItemName and ns.ItemName(n.item) or n.item, math.floor(n.chance + 0.5)
         local fmt = n.skin and "Craftify: skin it for %s, chance %d%% (%s: need %d more)" or "Craftify: drops %s, chance %d%% (%s: need %d more)"
         tt:AddLine(string.format(ns.Tr(fmt), item, ch, ns.Tr(line or "the profession"), n.left), 0.4, 1, 0.45, true)
         if n.buy then tt:AddLine(ns.Tr("The plan buys it at the auction; farming it yourself saves gold."), 0.7, 0.7, 0.7, true) end
     end
+    if ns.TipFont then ns.TipFont(tt, from) end -- an English client's tooltip font has no Cyrillic (UI.lua): our lines get ours
 end
+ns.MonsterTipLines = tooltipLines -- the offline test
 if TooltipDataProcessor and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit then
     pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Unit, function(tt)
         if tt ~= GameTooltip then return end

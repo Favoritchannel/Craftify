@@ -14,10 +14,23 @@ ns.LUCK_Z = 0.67                                             -- crafts to buy fo
 ns.CORE_EDGE = 0.8                                          -- the base route's recipe (Data_Core.lua) wins unless another is 20%+ cheaper today, fees and trips in
 ns.STICKY = 0.85                                            -- a recipe already on your route wins unless another is 15%+ cheaper
 ns.HOLD = 0.7                                               -- the step you're on keeps its points unless another is 30%+ cheaper
--- Recipes only one specialization can learn. shortcut: classic list by spell and by name ("Gnomish "/"Goblin "
--- engineering devices), not exhaustive; upgrade when the client data exposes specializations.
-ns.SPEC_SPELLS = { [10619] = "Dragonscale", [10650] = "Dragonscale", [10621] = "Tribal", [10647] = "Tribal",
-                   [10630] = "Elemental", [10632] = "Elemental" }
+-- Recipes only one specialization can learn: the trainer's six leatherworking recipes, and every pattern or plan whose
+-- item asks for a specialization spell (VMaNGOS item_template.required_spell). Engineering schools: by name below.
+ns.SPEC_SPELLS = {}
+for spec, list in pairs({
+    Dragonscale = { 10619, 10650, 19050, 19054, 19060, 19077, 19085, 19089, 19094, 19106, 19107, 20855, 24654,
+        22926, 23708, 24703 },
+    Elemental = { 10630, 10632, 19059, 19061, 19067, 19076, 19078, 19079, 19090, 19095, 19101, 20854,
+        22928, 23710, 26279 },
+    Tribal = { 10621, 10647, 19053, 19062, 19063, 19066, 19068, 19073, 19074, 19080, 19081, 19084,
+        19086, 19087, 19097, 19104, 20853, 22927, 23709 },
+    Armorsmith = { 15296, 16650, 16655, 16660, 16661, 16667, 16724, 16728, 16729, 16741, 16742, 16744,
+        16745, 16746, 20872, 20873, 20874, 20876, 23636, 23637, 24399, 27829 },
+    Weaponsmith = { 15292, 15294, 16965, 16986, 16987, 16995, 23638, 23639 },
+    Swordsmith = { 16978, 16985, 16990, 16992, 20890, 23652, 27832 },
+    Hammersmith = { 16973, 16983, 16988, 16993, 23650, 27830 },
+    Axesmith = { 16970, 16991, 16994, 20897, 23653 },
+}) do for _, s in ipairs(list) do ns.SPEC_SPELLS[s] = spec end end
 ns.SPEC_ITEMS = { -- classic engineering devices only one school can make (by the item made)
     ["Gnomish Battle Chicken"] = "Gnomish", ["Gnomish Mind Control Cap"] = "Gnomish", ["Gnomish Harm Prevention Belt"] = "Gnomish",
     ["Gnomish Rocket Boots"] = "Gnomish", ["Gnomish Goggles"] = "Gnomish", ["Gnomish Shrink Ray"] = "Gnomish",
@@ -25,12 +38,7 @@ ns.SPEC_ITEMS = { -- classic engineering devices only one school can make (by th
     ["Ultrasafe Transporter: Gadgetzan"] = "Gnomish",
     ["Goblin Bomb Dispenser"] = "Goblin", ["Goblin Dragon Gun"] = "Goblin", ["Goblin Mortar"] = "Goblin",
     ["Goblin Rocket Helmet"] = "Goblin", ["Goblin Rocket Boots"] = "Goblin", ["Goblin Sapper Charge"] = "Goblin",
-    ["The Big One"] = "Goblin", ["Dimensional Ripper - Everlook"] = "Goblin", ["Gnomish Alarm-O-Bot"] = "Gnomish",
-    ["Black Dragonscale Breastplate"] = "Dragonscale", ["Black Dragonscale Leggings"] = "Dragonscale", ["Black Dragonscale Shoulders"] = "Dragonscale",
-    ["Black Dragonscale Boots"] = "Dragonscale", ["Blue Dragonscale Breastplate"] = "Dragonscale", ["Blue Dragonscale Shoulders"] = "Dragonscale",
-    ["Blue Dragonscale Leggings"] = "Dragonscale", ["Green Dragonscale Breastplate"] = "Dragonscale", ["Red Dragonscale Breastplate"] = "Dragonscale",
-    ["Volcanic Breastplate"] = "Elemental", ["Volcanic Leggings"] = "Elemental", ["Volcanic Shoulders"] = "Elemental",
-    ["Warbear Harness"] = "Tribal", ["Warbear Woolies"] = "Tribal" }
+    ["The Big One"] = "Goblin", ["Dimensional Ripper - Everlook"] = "Goblin", ["Gnomish Alarm-O-Bot"] = "Gnomish" }
 
 -- tools in the bags, not used up: { item id } per recipe (rods by enchanting band, the stone for transmutes, ...)
 local RODS = { { 100, 6218 }, { 155, 6339 }, { 220, 11130 }, { 290, 11145 }, { 999, 16207 } } -- Runed Copper/Silver/Golden/Truesilver/Arcanite Rod
@@ -82,7 +90,7 @@ function ns.Tool(spell)
     if r[1] == 202 then return "Most devices need a Blacksmith Hammer, Arclight Spanner or Gyromatic Micro-Adjustor." end
 end
 ns.SPEC_KNOWN_SPELL = { Gnomish = 20219, Goblin = 20222, Dragonscale = 10656, Elemental = 10658, Tribal = 10660,
-                        Armorsmith = 9788, Weaponsmith = 9787 }
+                        Armorsmith = 9788, Weaponsmith = 9787, Swordsmith = 17039, Hammersmith = 17040, Axesmith = 17041 }
 function ns.Specialization(spell)
     local r = ns.RECIPES and ns.RECIPES[spell]
     if not r or r[4] < 200 then return nil end -- specializations start at 200

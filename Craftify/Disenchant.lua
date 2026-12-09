@@ -171,7 +171,19 @@ local function yieldValue(row, matValue) -- the average worth of one disenchant 
 end
 -- the band's items at today's prices, least loss first (price minus what its dust is worth); price(id) = live price or nil
 -- (then the bundled snapshot); vendorOnly: the "vendor only" setting - dust counts only at the vendor's price
+-- a plan asks the same band ~50 times (Prices.lua DEPrice/DEYield): one table per price function, band and setting until
+-- prices change (ns.pricesVersion). Callers only read the rows.
+local deMemo = setmetatable({}, { __mode = "k" })
 function ns.DERows(b, price, vendorOnly)
+    local m = price and deMemo[price]
+    if price and not (m and m.v == ns.pricesVersion) then m = { v = ns.pricesVersion }; deMemo[price] = m end
+    local key = b.max .. (vendorOnly and "v" or "")
+    if m and m[key] then return m[key] end
+    local rows = ns.DERowsFresh(b, price, vendorOnly)
+    if m then m[key] = rows end
+    return rows
+end
+function ns.DERowsFresh(b, price, vendorOnly)
     local function matValue(m) -- materials at 90% of the market: you use them on the route or sell them
         local it = ns.ITEMS[m]
         if vendorOnly then return it and it[2] or 0 end

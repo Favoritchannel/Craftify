@@ -2,6 +2,27 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.1.3] — 2026-12-09
+
+### Fixed
+- **Specialization recipes stay off other players' routes.** Craftify now knows every recipe only one specialization can learn (Dragonscale, Elemental and Tribal leatherworking; Armorsmith, Weaponsmith and the master sword, hammer and axe smiths). A leatherworker without Tribal was sent to Winterspring for Frostsaber Boots at 250; that route now uses recipes anyone can learn. With a specialization, its recipes join your route on their own.
+- **The next rank is never hidden.** At the cap, when the rank's trainer is in your town, learning the rank is the first step. When the trainer is elsewhere, the tracker always names the rank (buy here first, then the trip). The last stage before a cap ends with where the next rank is taught.
+- **Artisan Enchanting has its trainer** (Annora, Uldaman), and the First Aid doctors teach their bandages on the route.
+- **A click opens your profession.** The current step card, the step rows, writ rows, Craft on a held writ, profit rows and "Use what you have" now open a shut profession window (or switch from another profession) before picking the recipe. A second click no longer closes a window that just opened, a disenchant step no longer opens Enchanting, and a step's skip button stays its own button.
+- **Monster tooltips in Russian and Ukrainian no longer show boxes** on an English client: the "drops … chance" lines use a font with Cyrillic, like item tooltips already did.
+- **Fewer hitches at the auction with Auctionator.** Auctionator saves its prices after every search; Craftify re-planned the whole route each time. It now re-plans only when a price it uses has moved.
+- **The Costs tab opens without a stall.** The "Cheapest Legacy point" lists are worked out when you open one, not every time prices change, and disenchanting tables are counted once per price update instead of about fifty times per plan.
+- **Six blacksmithing plans** (Wildthorn Mail, Storm Gauntlets, Helm of the Great Chief, Invulnerable Mail, Heavy Timbermaw Belt and Boots) were filed under leatherworking; they are blacksmithing now. Gnomish Alarm-O-Bot and Blue Dragonscale Leggings count as specialization recipes again.
+- **Selling leftovers at the auction is counted honestly.** The quest priced every spare craft at the auction price, even when the market takes one or two a day; now only the market's share counts at the auction and the rest at the vendor, as the route itself plans it.
+- **A target below the cap** (say 200 of 225) no longer asks you to learn a rank you already have.
+- **No more freeze when you first open Craftify.** The "every profession" page planned all nine professions in one go, which stalled the game for about a second. It now plans one per frame (the rest show "…" for a moment), and after you log in it prepares the page quietly in the background, out of combat, so it is usually ready when you open it.
+
+### Added
+- **Settings: "Opens by itself".** Three ticks: Professions, Auction, Trainers. Untick one and Craftify no longer pops up there; its button (on the profession window and the auction), the minimap button and /craftify still open it.
+
+### Changed
+- **Writs apart from leveling.** Your writs run as their own quest at the top of the Writs tab: learn, buy, craft, hand in, with the run's stops and time. The Quest tab keeps the leveling quest whole and shows one line for your writs; a click opens the Writs tab. Leveling no longer lists order rows between its steps.
+
 ## [2.1.2] — 2026-12-07
 
 ### Fixed

@@ -291,5 +291,16 @@ do
         assert(tot.cost <= free.cost * ns.CORE_MAX + 1, "the detour plan within CORE_MAX of the free pick")
         io.write("ok  base route: followed at reference prices, left when a material costs 20x, never over CORE_MAX of the free pick\n")
     end
+    do -- a pattern only one specialization can learn stays off other players' routes (Frostsaber Boots needs Tribal)
+        assert(ns.Specialization(19066) == "Tribal" and ns.Specialization(16978) == "Swordsmith", "specialization patterns marked")
+        local function uses(spec)
+            local steps = ns.LevelPlan(165, 1, 300, ns.MakeCtx({ faction = "H", now = 100, spec = spec }))
+            for _, st in ipairs(steps) do if ns.Specialization(st.spell) then return st.spell end end
+        end
+        local other = uses({})
+        assert(not other, "no specialization recipe without the specialization: " .. tostring(other))
+        assert(uses({ Tribal = true }), "a Tribal leatherworker's route may use Tribal recipes")
+        io.write("ok  specialization recipes only on the routes of players who have the specialization\n")
+    end
     io.write("ALL PASSED\n")
 end
