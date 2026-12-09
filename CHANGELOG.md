@@ -2,6 +2,14 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.1.4] — 2026-12-09
+
+### Changed
+- **Craftsman's Writs follow the December 8 hotfixes.** Each order is done once, not once a day: a writ you handed in now reads "handed in" and the daily-reset wording is gone. The reputation shown before your first hand-in is 175 / 225 / 300 by rank (was 75 / 125 / 200), and hand-ins recorded at the old rewards are read as the same rank's new reward.
+- **Reputation recipes carry their new materials.** The December 8 hotfixes made 191 recipes cheaper to craft (Tailoring 101, Leatherworking 35, Blacksmithing 32, Enchanting 18, Engineering 5); routes, writ costs and profit now count the new amounts.
+- **Too low for a writ? The row says so.** Expert writs need character level 20 and Artisan writs level 35 to hand in; a lower character sees "needs level N" on the row before buying the writ.
+- **Recipe materials are re-read from the game once a day** when you open a profession, so a hotfix that changes a recipe reaches the collected data.
+
 ## [2.1.3] — 2026-12-09
 
 ### Fixed

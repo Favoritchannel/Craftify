@@ -685,10 +685,10 @@ if WRITS_ON then
     local saveUnit = UnitName
     UnitName = function(u) if u == "npc" then return "Kzixx" end return saveUnit and saveUnit(u) end
     fire("QUEST_COMPLETE")
-    fire("QUEST_TURNED_IN", 95001, 0, 0); fire("CHAT_MSG_COMBAT_FACTION_CHANGE", "Reputation with Durotar Supply and Logistics increased by 82.")
+    fire("QUEST_TURNED_IN", 95001, 0, 0); fire("CHAT_MSG_COMBAT_FACTION_CHANGE", "Reputation with Durotar Supply and Logistics increased by 192.")
     rows = ns.WritBoard(ns.Ctx(), ns.WritMe())
     for _, r in ipairs(rows) do if r.id == w[1] then hit = r end end
-    check(hit.rep == 82 and hit.place and hit.place[1] == "Kzixx", "after the hand-in: +82 rep as received, the customer Kzixx (" .. tostring(hit.rep) .. ")")
+    check(hit.rep == 192 and hit.place and hit.place[1] == "Kzixx", "after the hand-in: +192 rep as received, the customer Kzixx (" .. tostring(hit.rep) .. ")")
     C_Item.GetItemNameByID, C_QuestLog, UnitName = saveName, saveQ, saveUnit
     CraftifyDB.collect.writs[w[1]] = nil; ns.BuildWrits()
 end
@@ -842,15 +842,28 @@ if WRITS_ON then
             if band(r) == band(pick) then same = same or r elseif not other then other = r end
         end
     end
-    do -- before any hand-in: the public base by rank (75 / 125 / 200)
+    do -- before any hand-in: the public base by rank (175 / 225 / 300)
         local ok, n = true, 0
-        for _, r in ipairs(rows0) do if band(r) and not r.rep then n = n + 1; ok = ok and r.repEst == ({ 75, 75, 125, 200 })[band(r)] and r.repPublic end end
+        for _, r in ipairs(rows0) do if band(r) and not r.rep then n = n + 1; ok = ok and r.repEst == ({ 175, 175, 225, 300 })[band(r)] and r.repPublic end end
         check(ok and n > 0, "rep before any hand-in: the rank's public base on " .. n .. " writs")
+    end
+    do -- a level 10 character: Expert writs say level 20, Artisan 35, Journeyman nothing; at 60 nobody is warned
+        local oldLevel, ok, n = UnitLevel, true, 0
+        UnitLevel = function() return 10 end
+        for _, r in ipairs(ns.WritBoard(ns.Ctx(), ns.WritMe())) do
+            local want = ({ nil, nil, 20, 35 })[band(r) or 0]
+            ok = ok and r.needLevel == want and (not want or ns.WritStateText(r):find(tostring(want), 1, true) ~= nil); n = n + (want and 1 or 0)
+        end
+        UnitLevel = function() return 60 end
+        for _, r in ipairs(ns.WritBoard(ns.Ctx(), ns.WritMe())) do ok = ok and r.needLevel == nil end
+        UnitLevel = oldLevel
+        check(ok and n > 0, "writ level: Expert needs 20 and Artisan 35 on " .. n .. " writs of a level 10 character, nobody at 60")
     end
     CraftifyDB.collect.writs[pick.id].rep = 125; ns.BuildWrits()
     local est, oth
     for _, r in ipairs(ns.WritBoard(ns.Ctx(), ns.WritMe())) do if same and r.id == same.id then est = r.repEst end; if other and r.id == other.id then oth = r.repEst end end
-    check(same and est == 125 and (not other or (oth ~= 125 or band(other) == 3)), "rep: a hand-in of 125 gives ~125 to its rank; others keep the public base (" .. tostring(est) .. ", other rank " .. tostring(oth) .. ")")
+    check(ns.WritRepNow(82) == 191 and ns.WritRepNow(200) == 300 and ns.WritRepNow(175) == 175 and ns.WritRepNow(330) == 330 and ns.WritRepNow(nil) == nil, "rep: a hand-in recorded at the old reward reads as the same rank's new one; new values stay")
+    check(same and est == 225 and (not other or (oth ~= 225 or band(other) == 3)), "rep: a hand-in of 125 (old Expert) gives ~225 to its rank; others keep the public base (" .. tostring(est) .. ", other rank " .. tostring(oth) .. ")")
     CraftifyDB.collect.writs[pick.id] = nil; ns.BuildWrits()
     P.GetHeight, P.list._h = oldH, oldListH
     bags[pick.id] = nil; CraftifyCharDB.orders = {}

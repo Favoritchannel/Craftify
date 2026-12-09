@@ -29,6 +29,13 @@ function ns.WritSeedIds()
     if not seedIds then seedIds = {}; for _, w in pairs(seed) do seedIds[w[1]] = true end end
     return seedIds
 end
+-- a hand-in recorded while writs paid 75 / 125 / 200 (a racial bonus on top): the same rank pays 175 / 225 / 300 now.
+-- The old and the new values never overlap, so no date is kept
+function ns.WritRepNow(v)
+    if type(v) ~= "number" then return v end
+    local old, new = (v >= 75 and v < 90 and 75) or (v >= 125 and v < 140 and 125) or (v >= 200 and v <= 222 and 200), { [75] = 175, [125] = 225, [200] = 300 }
+    return old and math.floor(v * new[old] / old + 0.5) or v
+end
 -- ns.WRITS[quest or -writ] = { writ, item (0 = not known yet), count, place {npc, zone, x, y}, rep seen, line, npc }
 function ns.BuildWrits()
     local byId = {}
@@ -44,7 +51,7 @@ function ns.BuildWrits()
             if (r.item or 0) > 0 then w[2] = r.item end
             if r.n then w[3] = r.n end
             if r.zone or r.npcName then w[4] = { r.npcName or "?", r.zone, r.at and r.at[2], r.at and r.at[3] } end
-            w[5], w[7], w.quest, w.name, w.task = r.rep, r.npc, r.quest, r.name, r.task
+            w[5], w[7], w.quest, w.name, w.task = ns.WritRepNow(r.rep), r.npc, r.quest, r.name, r.task
             byId[id] = w
         end
     end
@@ -81,7 +88,8 @@ function ns.HaveUnbound(id)
 end
 
 local function orders() CraftifyCharDB.orders = CraftifyCharDB.orders or {}; return CraftifyCharDB.orders end
-local WRIT_RANK_REP = { 75, 75, 125, 200 } -- by the item's skill band: <75, 75-149, 150-224, 225+ (public guides)
+local WRIT_RANK_REP = { 175, 175, 225, 300 } -- by the item's skill band: <75, 75-149, 150-224, 225+ (the game's patch notes)
+local WRIT_RANK_LEVEL = { [3] = 20, [4] = 35 } -- Expert and Artisan writs: the character level their hand-in needs (the game's patch notes)
 local STATE_RANK = { ready = 1, craft = 2, learn = 3, recipe = 4, skill = 5, buy = 6, done = 7 }
 
 -- me = { side, skills = { [line] = skill } }; one row per writ, best first inside each state
@@ -123,8 +131,8 @@ function ns.WritBoard(ctx, me)
     end
     -- an unknown writ's reputation, estimated from the writs of the same rank you turned in (the game's rank bands
     -- by the item's skill: 75 / 150 / 225). Only your own hand-ins count; none in that rank yet = "rep ?"
-    -- no hand-in of that rank yet: the rank's base reward from public guides, Journeyman 75 / Expert 125 /
-    -- Artisan 200
+    -- no hand-in of that rank yet: the rank's base reward from public guides, Journeyman 175 / Expert 225 /
+    -- Artisan 300
     local function band(row) local r = row.spell and ns.RECIPES[row.spell]; return r and math.min(4, math.floor((r[4] or 0) / 75) + 1) end
     local seen = {}
     for _, row in ipairs(rows) do local b = band(row); if b and row.rep then seen[b] = seen[b] or {}; seen[b][row.rep] = (seen[b][row.rep] or 0) + 1 end end
@@ -132,6 +140,11 @@ function ns.WritBoard(ctx, me)
         local s = not row.rep and seen[band(row) or 0]
         if s then local best; for v, k in pairs(s) do if not best or k > s[best] or (k == s[best] and v < best) then best = v end end; row.repEst = best
         elseif not row.rep and band(row) then row.repEst, row.repPublic = WRIT_RANK_REP[band(row)], true end
+    end
+    local lvl = UnitLevel and safe(UnitLevel, "player")
+    for _, row in ipairs(rows) do -- too low for this rank's hand-in: said on the row before you buy the writ
+        local need = WRIT_RANK_LEVEL[band(row) or 0]
+        if need and type(lvl) == "number" and lvl < need and not row.done then row.needLevel = need end
     end
     -- the player's order (CraftifyDB.writSort): nil = cheapest first; "value" = least gold per reputation point; "rep" = most
     -- reputation first, whatever it costs. Unknown price or reputation goes last; ties fall through to the cheapest order.
@@ -171,12 +184,13 @@ end
 -- one short tag per state for the row, and the tooltip's longer line
 function ns.WritStateText(row)
     local s = row.state
+    if row.needLevel then return "|cffff8c4d" .. string.format(ns.Tr("needs level %d"), row.needLevel) .. "|r" end
     if s == "ready" then return "|cff7fd17f" .. ns.Tr("can turn in") .. "|r"
     elseif s == "craft" then return "|cff7fd17f" .. ns.Tr("craft it (your skill)") .. "|r"
     elseif s == "learn" then return "|cffffd100" .. ns.Tr("learn the recipe first") .. "|r"
     elseif s == "recipe" then return "|cffff8c4d" .. ns.Tr("missing recipe") .. "|r"
     elseif s == "skill" then return "|cffff8c4d" .. string.format(ns.Tr("needs skill %d"), row.needSkill or 0) .. "|r"
-    elseif s == "done" then return "|cff7fd17f" .. ns.Tr("done today") .. "|r" end
+    elseif s == "done" then return "|cff7fd17f" .. ns.Tr("handed in") .. "|r" end
     return ns.Tr("buy the item")
 end
 local function stateDetail(row)
@@ -186,11 +200,12 @@ local function stateDetail(row)
     elseif s == "recipe" then return ns.Tr("You don't know its recipe: buy the item, or find the recipe (Rare tab).")
     elseif s == "craft" then return ns.Tr("You know the recipe and have the skill.")
     elseif s == "ready" then return ns.Tr("The item is in your bags: bring it and the writ to the customer.")
-    elseif s == "done" then return ns.Tr("Handed in today. Again after the daily reset.") end
+    elseif s == "done" then return ns.Tr("Handed in. Each order can be done only once.") end
     return ns.Tr("Not your profession: buy the item at the auction.")
 end
 function ns.WritStateDetail(row)
     local t = stateDetail(row)
+    if row.needLevel then t = string.format(ns.Tr("Needs character level %d to hand in."), row.needLevel) .. " " .. t end
     if row.pricey then t = t .. " " .. ns.Tr("Pricey: receipts give this reputation cheaper today.") end
     return t
 end
@@ -715,7 +730,7 @@ function ns.OrderTip(row)
 end
 -- every held writ (in your bags, on your quest log or ordered "craft it myself") is its own small quest at the top of the
 -- Writs tab, apart from the leveling quest: learn / buy / craft (a click opens the recipe), then the customer (click: map
--- pin); the run gives their order and time. Done today folds into one line. rows: the caller's board, else priced here
+-- pin); the run gives their order and time. Handed in folds into one line. rows: the caller's board, else priced here
 function ns.WritQuestRows(out, rows)
     if not (ns.WRITS and next(ns.WRITS)) then return end
     local any = next(CraftifyCharDB.orders or {}) ~= nil -- the board only when you hold or ordered one (it prices every writ)
@@ -724,7 +739,7 @@ function ns.WritQuestRows(out, rows)
     rows = rows or ns.WritBoard(ns.plan and ns.plan.ctx or ns.Ctx(), ns.WritMe())
     local held = ns.WritHeld(rows)
     local doneN = 0
-    for _, row in ipairs(rows) do if row.done then doneN = doneN + 1 end end -- its daily quest is flagged done: you turned it in today
+    for _, row in ipairs(rows) do if row.done then doneN = doneN + 1 end end -- its quest is flagged done: you turned it in (each order only once)
     if not held[1] and doneN == 0 then return end
     local order, plan, sec, est = {}, nil, 0, false
     if held[1] then local o, s, e, _, p = ns.WritRun(rows); order, plan, sec, est = o, p, s, e end
@@ -771,7 +786,7 @@ function ns.WritQuestRows(out, rows)
         out[#out + 1] = { kind = "hint", text = item .. (row.n > 1 and (" ×" .. row.n) or "") .. ": " .. get .. mats .. "\n" .. ns.Tr("Turn in: ") .. where,
             onClick = click, craftSpell = craftSp, tip = function() ns.OrderTip(row) end }
     end
-    if doneN > 0 then out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Done today (%d)"), doneN) } end
+    if doneN > 0 then out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Handed in (%d)"), doneN) } end
 end
 -- the tracker carries each held writ as a small daily quest: its next step (materials, craft, turn in), at most 3.
 -- No pricing here (the tracker redraws often): bag counts and the quest log only

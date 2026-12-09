@@ -127,7 +127,8 @@ function ns.CollectProfession()
                 r.seen = r.seen or {}
                 r.seen[skill] = info.relativeDifficulty
             end
-            if not r.regs and api.GetRecipeSchematic then -- reagents and output, once per recipe
+            if (not r.regs or time() - (r.regsT or 0) > 86400) and api.GetRecipeSchematic then -- reagents and output, re-read once a day: a hotfix can change them
+                r.regsT = time()
                 local s = safe(api.GetRecipeSchematic, id, false)
                 if type(s) == "table" then
                     r.out, r.qmin, r.qmax = s.outputItemID, s.quantityMin, s.quantityMax

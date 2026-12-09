@@ -1607,7 +1607,7 @@ end, fill = function(f, d)
 end }
 
 -- Craftsman's Writs (Forever): get the writ (it drops, or buy it at the auction), craft or buy the item it asks for, bring
--- both to the customer named on the writ; each order once a day. Customers and places: learned in game (Collect.lua).
+-- both to the customer named on the writ; each order only once. Customers and places: learned in game (Collect.lua).
 -- an order you hold (its writ is in your bags): what's left to finish it today, with one button per way to do it
 KINDS.writtodo = { h = 58, make = function(f)
     cardArt(f, 0.5, 0.86, 0.5)
@@ -1776,7 +1776,7 @@ end, fill = function(f, d)
         if row.est then GameTooltip:AddDoubleLine("Writ + item", money(row.est), 1, 0.82, 0, 1, 0.82, 0) end
         GameTooltip:AddDoubleLine("Reputation", row.rep and ("+" .. row.rep) or row.repEst and string.format(ns.Tr(row.repPublic and "~+%d (the rank's base reward from public guides)" or "~+%d (from writs of the same rank you turned in)"), row.repEst) or "? (known after your first hand-in)", 1, 1, 1, 1, 1, 1)
         GameTooltip:AddDoubleLine("Coin pouch", "?", 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddLine("Each order once a day.", 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine("Each order only once.", 0.8, 0.8, 0.8, true)
         if row.place then GameTooltip:AddLine("Customer: " .. row.place[1] .. ", " .. (row.place[2] and ns.ZoneName(row.place[2]) or "?"), 1, 1, 1, true)
         else GameTooltip:AddLine("Customer: ? (open the writ once to learn where)", 0.8, 0.8, 0.8, true) end
         if row.order then GameTooltip:AddLine("Ordered: its materials are in Purchases, under Orders (apart from the route).", 0.5, 1, 0.5, true) end
@@ -1824,7 +1824,7 @@ end, fill = function(f, d)
             GameTooltip:AddLine("1. Get the writ: Sealed Journeyman, Expert and Artisan Writs drop from mobs and chests (open one for a random order), or buy this one at the auction.", 1, 1, 1, true)
             if w[2] > 0 then GameTooltip:AddLine("2. Craft " .. w[3] .. "× " .. itemName(w[2]) .. ".", 1, 1, 1, true) end
             GameTooltip:AddLine("Anyone can do it: buy the item if you can't craft it. Reputation goes to your side's supply faction.", 0.8, 0.8, 0.8, true)
-            GameTooltip:AddLine("3. Bring both to the customer named on the writ" .. (place and (": " .. place[1] .. ", " .. place[2] .. (place[3] and string.format(" (%.0f, %.0f)", place[3], place[4]) or "")) or "") .. ". Each order once a day; you also get a coin pouch.", 1, 1, 1, true)
+            GameTooltip:AddLine("3. Bring both to the customer named on the writ" .. (place and (": " .. place[1] .. ", " .. place[2] .. (place[3] and string.format(" (%.0f, %.0f)", place[3], place[4]) or "")) or "") .. ". Each order only once; you also get a coin pouch.", 1, 1, 1, true)
         elseif q[2] == "Shipping Label" then
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine("Fill and seal your first Waylaid Crate: the label on its side starts this quest. Hand it in at your side's supply trade hub" .. (place and (": " .. place[1] .. ", " .. place[2]) or "") .. ". Once per character.", 1, 1, 1, true)
@@ -2192,7 +2192,7 @@ local function writItems()
     if not sum.checked then
         out[#out + 1] = { kind = "hint", text = atAH and "Press Check prices: it looks up every writ, the items they ask for and their materials, then ranks the orders." or "Open the Auction House and press Check prices: then this tab ranks today's orders by gold per reputation." }
     else
-        out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Today: %d of %d writs on the auction · %d done today. Reputation and pouch: known after your own hand-ins."), sum.onAH, sum.total, sum.done) }
+        out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Today: %d of %d writs on the auction · %d handed in. Reputation and pouch: known after your own hand-ins."), sum.onAH, sum.total, sum.done) }
     end
     out[#out + 1] = { kind = "toggle", value = CraftifyDB.writSort or "cheap", set = function(v) CraftifyDB.writSort = v ~= "cheap" and v or nil; P.offset = 0; P.Render() end,
                       options = { { key = "cheap", label = "Cheapest first", tip = ns.Tr("The orders that cost the least gold first (writ + item).") },
