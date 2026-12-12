@@ -378,7 +378,7 @@ function ns.ReplanSoon(why)
 end
 
 ns.LINE_NAMES = { [171] = "Alchemy", [164] = "Blacksmithing", [333] = "Enchanting", [202] = "Engineering",
-                  [165] = "Leatherworking", [197] = "Tailoring", [185] = "Cooking", [129] = "First Aid", [356] = "Fishing" }
+                  [165] = "Leatherworking", [197] = "Tailoring", [185] = "Cooking", [129] = "First Aid", [356] = "Fishing", [186] = "Mining" }
 
 -- next trainer rank above the skill (75/150/225/300), never above what the game lets you reach
 function ns.DefaultTarget(skill, max)

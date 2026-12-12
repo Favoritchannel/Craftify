@@ -216,7 +216,7 @@ function G.Profs()
         if slots[i] then
             local name, icon, skill, max, _, _, line = safe(GetProfessionInfo, slots[i])
             if line then
-                local craft = ns.LINE_NAMES[line] ~= nil and line ~= ns.FISHING
+                local craft = ns.LINE_NAMES[line] ~= nil and line ~= ns.FISHING and line ~= ns.MINING -- mining stays a gathering line here
                 local n = craft and knownOf(line) or 0
                 out[#out + 1] = { line = line, name = craft and ns.Tr(ns.LINE_NAMES[line]) or name or "?", icon = icon, skill = skill or 0, max = max or 0, craft = craft, read = n }
             end

@@ -2,6 +2,14 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.0] — 2026-12-12
+
+### Added
+- **Mining leveled by smelting.** Mining is a route profession now: buy ore or bars, smelt them at a forge, and the route names each smelt, where to learn it and every trainer rank on the way. The skill ranges come from the WoW Forever client itself. Where no smelt gives points (140–155, and from 185 on, where Steel, Mithril, Truesilver and Thorium go grey the moment you learn them), the route says "mine ore" for that range and carries on after it instead of stopping. Where to mine is not in this version yet.
+
+### Fixed
+- **No camp station before you can place it.** The Sewing Machine, Loom, Master Forge, Iron Oven, Arcane Forge, Anarchist's Workbench and Alchemy Laboratory need 300 in their profession to place (Tanning Rack 125, Spinning Wheel and Fermenter 140). A leatherworker at 294 was sent to buy a Sewing Machine for Blue Suede Hats he couldn't make; recipes that need a station now wait for the skill the station needs.
+
 ## [2.1.4] — 2026-12-09
 
 ### Changed

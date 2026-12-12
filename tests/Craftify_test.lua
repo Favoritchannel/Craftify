@@ -8,7 +8,7 @@ for _, f in ipairs({ "Data_Recipes.lua", "Data_Stations.lua", "Data_Core.lua", "
     chunk("Craftify", ns)
 end
 local NAMES = { [171] = "Alchemy", [164] = "Blacksmithing", [333] = "Enchanting", [202] = "Engineering", [165] = "Leatherworking",
-                [197] = "Tailoring", [185] = "Cooking", [129] = "First Aid" }
+                [197] = "Tailoring", [185] = "Cooking", [129] = "First Aid" , [186] = "Mining" }
 local function check(c, msg) assert(c, msg); print("ok  " .. msg) end
 
 -- 1. rules on a made-up recipe
@@ -59,6 +59,20 @@ for _, line in ipairs(ns.LINES) do
         NAMES[line], ns.Money(t.cost, true), ns.Money(t.spend, true), t.crafts, t.recipes, #t.gaps))
     local prev = 1
     for _, st in ipairs(steps) do assert(st.from >= prev and st.to > st.from, "steps in order"); prev = st.to end
+end
+-- 3a. a station you place yourself (Sewing Machine needs Leatherworking 300) is never on a step below its skill
+do
+    assert(ns.STATION_SKILL and ns.STATION_SKILL[279945] == 300, "Sewing Machine needs 300")
+    for _, line in ipairs(ns.LINES) do
+        for _, from in ipairs({ 1, 280, 294 }) do
+            for _, st in ipairs((ns.LevelPlan(line, from, 300, fresh))) do
+                local f = ns.STATION[st.spell]
+                local need = f and ns.STATION_ITEM[f] and ns.STATION_SKILL[ns.STATION_ITEM[f]] or 0
+                assert(st.from >= need, string.format("line %d from %d: %d at %d needs its station's skill %d", line, from, st.spell, st.from, need))
+            end
+        end
+    end
+    print("ok  station recipes wait for the skill their station needs (Sewing Machine, Loom, Master Forge: 300)")
 end
 -- 3b. no 5-7 point learn step the recipe before it still covers (40%+ a craft, within +30% crafts): it's extended instead
 do
@@ -266,7 +280,7 @@ do
             ns.CORE_EDGE = 1
             local _, free = ns.LevelPlan(line, 1, 300, ns.MakeCtx({ faction = "H", now = 0 }))
             ns.CORE_EDGE = edge
-            assert(on / n >= 0.9, "line " .. line .. ": the plan keeps to the base route at reference prices (" .. on .. "/" .. n .. ")")
+            assert(on / n >= 0.9 or not next(base), "line " .. line .. ": the plan keeps to the base route at reference prices (" .. on .. "/" .. n .. ")") -- mining has no base route
             assert(tot.cost <= free.cost * ns.CORE_MAX + 1, "line " .. line .. ": the base route within CORE_MAX of the free pick")
         end
         -- a material of the base route x20: the plan leaves it there, and still costs no more than CORE_MAX over the free pick

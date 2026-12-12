@@ -5,7 +5,8 @@
 local _, ns = ...
 ns = ns or CraftifyNS -- the offline test passes the namespace this way
 
-ns.LINES = { 171, 164, 333, 202, 165, 197, 185, 129 }      -- alchemy, smithing, enchanting, engineering, leather, tailoring, cooking, first aid
+ns.LINES = { 171, 164, 333, 202, 165, 197, 185, 129, 186 } -- alchemy, smithing, enchanting, engineering, leather, tailoring, cooking, first aid, mining
+ns.MINING = 186 -- smelting levels it; points no smelt gives are mined by hand (a gap here is a gathering step, not a dead end)
 ns.LEARN_SPREAD = 25                                          -- a recipe's fee counts over at most this many points
 ns.RANK_CAPS = { 75, 150, 225, 300 }                         -- learn the next rank from a trainer at these skills
 ns.RANGES = { { 1, 75 }, { 1, 150 }, { 1, 225 }, { 1, 300 }, { 75, 150 }, { 150, 225 }, { 225, 300 } }
@@ -676,6 +677,10 @@ local function planOne(line, from, to, ctx, how) -- how = "walk" / "dp" (ns.Leve
                         local m = not (ctx.have and ctx.have(tid) > 0) and not ctx.buy(tid) and makerOf(tid)
                         if m then gate = math.max(gate, ns.RECIPES[m][4]) end
                     end
+                    -- a station you place yourself needs its own skill (Sewing Machine, Loom, Master Forge: 300): no points before it
+                    local fo = ns.STATION and ns.STATION[spell]
+                    local sItem = fo and ns.STATION_ITEM and ns.STATION_ITEM[fo]
+                    if sItem and ns.STATION_SKILL and ns.STATION_SKILL[sItem] then gate = math.max(gate, ns.STATION_SKILL[sItem]) end
                     -- the skill the recipe can be learned at (Sources r) may be above its orange (review: recipes planned
                     -- before their learn requirement); known and starting recipes need none
                     local src = ns.Sources and ns.Sources[spell]
@@ -1033,7 +1038,7 @@ local function planOne(line, from, to, ctx, how) -- how = "walk" / "dp" (ns.Leve
                 end
             end
         end
-        return gaps[1] and math.huge or w, tripped
+        return gaps[1] and line ~= ns.MINING and math.huge or w, tripped
     end
     if onWay0 and far then -- only away from your capitals: there the trip bundle (Quest.lua) buys ahead instead
         local w0, tripped = routeWeight()
@@ -1184,7 +1189,7 @@ local function planOne(line, from, to, ctx, how) -- how = "walk" / "dp" (ns.Leve
     end
     total.weight = routeWeight() -- the plan's own objective (crafts x weight + fees + trips), DP_PICK = 2 compares it
     local used, toolSeen = {}, {}
-    local wall = gaps[1] -- first point with no usable recipe
+    local wall = line ~= ns.MINING and gaps[1] or nil -- first point with no usable recipe (mining: you mine through it)
     total.reach = wall or to
     for _, st in ipairs(steps) do
         st.afterGap = wall and st.from > wall or nil

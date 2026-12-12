@@ -24,7 +24,7 @@ It's an information add-on. It never clicks, buys or crafts for you.
 ## What it does
 
 **Leveling route**
-- Plans from your current skill to the next rank, or all the way from 1 to 300, for every crafting profession plus Cooking, First Aid and Fishing.
+- Plans from your current skill to the next rank, or all the way from 1 to 300, for every crafting profession plus Cooking, First Aid, Fishing and Mining (by smelting, with the ranges smelting can't cover marked for mining).
 - Each stage is a checklist: learn, buy, make the in-between materials, craft, sell. Errands in the town you're in come first.
 - One rank at a time, so you never buy materials for 1–300 up front.
 - Counts what you already own (bags, bank, mail) and what crafts sell back for.

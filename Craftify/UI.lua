@@ -15,7 +15,7 @@ local LEGACY = { 0.50, 0.72, 1.00 }
 local WARN = { 1.00, 0.55, 0.30 }
 local DIFF = { red = { 0.85, 0.15, 0.15 }, orange = { 1, 0.50, 0.25 }, yellow = { 1, 1, 0 }, green = { 0.25, 0.75, 0.25 }, grey = { 0.5, 0.5, 0.5 } }
 local DIFF_TEXT = { orange = "skill-up every craft", yellow = "skill-up most crafts", green = "skill-up sometimes", grey = "no more skill-ups", red = "can't craft yet" }
-local LINE_SPELL = { [356] = 7620, [171] = 2259, [164] = 2018, [333] = 7411, [202] = 4036, [165] = 2108, [197] = 3908, [185] = 2550, [129] = 3273 }
+local LINE_SPELL = { [356] = 7620, [171] = 2259, [164] = 2018, [333] = 7411, [202] = 4036, [165] = 2108, [197] = 3908, [185] = 2550, [129] = 3273, [186] = 2656 }
 local CHECK = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local HILITE = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
 local MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\media\\"
@@ -1847,7 +1847,7 @@ KINDS.empty = { h = 176, make = function(f)
         b.t = b:CreateTexture(nil, "ARTWORK"); b.t:SetAllPoints(); b.t:SetTexture(safe(C_Spell.GetSpellTexture, LINE_SPELL[line]) or 134400)
         b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
         b.label = fs(b, "GameFontHighlightSmall"); b.label:SetPoint("TOP", b, "BOTTOM", 0, -2); b.label:SetJustifyH("CENTER")
-        b.label:SetText(({ [171] = "Alch", [164] = "Smith", [333] = "Ench", [202] = "Eng", [165] = "Leather", [197] = "Tailor", [185] = "Cook", [129] = "Aid", [356] = "Fish" })[line])
+        b.label:SetText(({ [171] = "Alch", [164] = "Smith", [333] = "Ench", [202] = "Eng", [165] = "Leather", [197] = "Tailor", [185] = "Cook", [129] = "Aid", [186] = "Mine", [356] = "Fish" })[line])
         b:SetScript("OnClick", function() ns.Select(line) end)
         tip(b, function() GameTooltip:AddLine(ns.LINE_NAMES[line]); GameTooltip:AddLine(line == ns.FISHING and "Click: where to fish at your skill, and the route to 300." or "Click: plan this profession.", 0.5, 1, 0.5) end)
         f.btn[i] = b
@@ -2139,6 +2139,10 @@ local function routeItems()
         if last and last[2] == g then last[2] = g + 1 else gaps[#gaps + 1] = { g, g + 1 } end
     end
     local function gapRow(g)
+        if plan.line == ns.MINING then -- smelting gives nothing here: these points come from mining nodes
+            out[#out + 1] = { kind = "hint", h = 34, text = string.format(ns.Tr("|cffff8c4dMine ore for %d–%d:|r smelting gives no points here. Any ore vein that isn't grey for you counts."), g[1], g[2]) }
+            return
+        end
         out[#out + 1] = { kind = "hint", h = 34, text = string.format("|cffff8c4dNo usable recipe for %d–%d.|r ", g[1], g[2] - 1)
             .. (CraftifyDB.onlyNow and "Switch the route to \"Any recipe\" below." or "Check Rare recipes for one you can get.") }
     end
@@ -2546,6 +2550,13 @@ local function questItems()
         local gap = ns.plan and ns.plan.total.gaps[1] and ns.plan.total.gaps[1] <= ns.plan.from
         local m = not gap and ns.Mastered and ns.Mastered() -- the target reached: the cooldowns are the page (Cooldowns.lua)
         if m then ns.MasteredRows(out, m); return out end
+        if gap and ns.plan.line == ns.MINING then
+            local g = ns.plan.total.gaps
+            local to = g[1]
+            for i = 2, #g do if g[i] == to + 1 then to = g[i] else break end end
+            out[#out + 1] = { kind = "empty", text = string.format(ns.Tr("Smelting gives no points at your skill. Mine ore veins up to %d, then smelting takes over again."), to + 1) }
+            return out
+        end
         out[#out + 1] = { kind = "empty", text = gap and "No usable recipe from your skill at today's prices: see Leveling (try \"Any recipe\" or Rare recipes)."
             or "Nothing to do: the route is done." }
         return out

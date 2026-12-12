@@ -31,6 +31,7 @@ local MASTER = {
     [333] = { "Master Enchanter", "Trade_Engraving", "Reach 300 in Enchanting." }, [202] = { "Master Engineer", "Trade_Engineering", "Reach 300 in Engineering." },
     [165] = { "Master Leatherworker", "Trade_LeatherWorking", "Reach 300 in Leatherworking." }, [197] = { "Master Tailor", "Trade_Tailoring", "Reach 300 in Tailoring." },
     [185] = { "Master Chef", "INV_Misc_Food_15", "Reach 300 in Cooking." }, [129] = { "Master Medic", "Spell_Holy_SealOfSacrifice", "Reach 300 in First Aid." },
+    [186] = { "Master Miner", "Trade_Mining", "Reach 300 in Mining." },
 }
 for _, line in ipairs(ns.LINES) do
     local m = MASTER[line]
@@ -81,7 +82,7 @@ function ns.AchAggregate()
     end
     for _, line in ipairs(ns.LINES) do
         g.top = math.max(g.top, g.best[line] or 0)
-        if (g.n300[line] or 0) > 0 then g.jack = g.jack + 1 end
+        if line ~= ns.MINING and (g.n300[line] or 0) > 0 then g.jack = g.jack + 1 end -- the 8 crafts
         g.maxHave = math.max(g.maxHave, g.nHave[line] or 0)
     end
     return g

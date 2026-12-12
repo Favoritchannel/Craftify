@@ -6,7 +6,7 @@
 -- Also here (a row click that acts in a game window): the bulk buy at a merchant, at the end of this file.
 local _, ns = ...
 local safe = ns.safe
-local LINE_SPELL = { [171] = 2259, [164] = 2018, [333] = 7411, [202] = 4036, [165] = 2108, [197] = 3908, [185] = 2550, [129] = 3273 }
+local LINE_SPELL = { [171] = 2259, [164] = 2018, [333] = 7411, [202] = 4036, [165] = 2108, [197] = 3908, [185] = 2550, [129] = 3273, [186] = 2656 } -- 2656 Smelting
 
 local function openLine()
     local pf = rawget(_G, "ProfessionsFrame") or rawget(_G, "TradeSkillFrame")

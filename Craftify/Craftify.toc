@@ -8,7 +8,7 @@
 ## Author: Favoritchannel
 ## X-Copyright: Copyright (c) 2026 Favoritchannel
 ## X-License: GPL-2.0-or-later
-## Version: 2.1.4
+## Version: 2.2.0
 ## IconTexture: Interface\AddOns\Craftify\media\craftify_icon
 ## AddonCompartmentFunc: Craftify_Toggle
 ## SavedVariables: CraftifyDB
