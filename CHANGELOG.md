@@ -2,6 +2,11 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.3] — 2026-12-13
+
+### Performance
+- **No hitch when you open a profession.** Reading the recipe list stops at a few milliseconds per frame, and the route for a newly opened profession is planned in its own frame.
+
 ## [2.2.2] — 2026-12-13
 
 ### Performance
