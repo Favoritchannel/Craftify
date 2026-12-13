@@ -3001,7 +3001,7 @@ local function costItems()
     return out
 end
 -- all professions at a glance: yours (to the next rank and to 300 from your skill), the others from scratch
-local overviewCache
+local overviewCache, warming -- warming: the login warm-up plans only your own professions (the others when the page opens)
 local function overviewItems()
     local skills, key = {}, ""
     local sks = {}
@@ -3023,14 +3023,14 @@ local function overviewItems()
         local rowOf = overviewCache and overviewCache.pkey == pkey and overviewCache.rowOf or {}
         -- one new plan per call (each takes ~60 ms): the first open planned all nine at once and froze the game for a
         -- second. The rest show "…" and follow frame by frame (the caller re-renders); the login warm-up fills them early
-        local budget, pending = 1, false
+        local budget, pending, pendingMine = 1, false, false
         for _, line in ipairs(ns.LINES) do
             local s = skills[line]
             local kept = rowOf[line] and rowOf[line].s == sks[line] and rowOf[line].row
             if kept then
                 if s > 0 then mine[#mine + 1] = kept else others[#others + 1] = kept end
-            elseif budget <= 0 then
-                pending = true
+            elseif budget <= 0 or (warming and s == 0) then
+                pending, pendingMine = true, pendingMine or s > 0
                 local wait = { kind = "prof", line = line, me = s > 0 or nil, a = "…", sort = s > 0 and -s or math.huge,
                                sub = s > 0 and string.format("Skill %d / %d", s, (select(2, ns.Skill(line)))) or "not learned  ·  1–300" }
                 if s > 0 then mine[#mine + 1] = wait else others[#others + 1] = wait end
@@ -3039,7 +3039,7 @@ local function overviewItems()
                 local cap = ns.DefaultTarget(s)
                 local mx = select(2, ns.Skill(line))
                 local toRank = s < 300 and ns.AddRanks(ns.PlanMoney((ns.LevelPlan(line, s, cap, ctx)), ctx), line, mx, cap) or nil
-                local toMax = s < 300 and ns.AddRanks(ns.PlanMoney((ns.LevelPlan(line, s, 300, ctx)), ctx), line, mx, 300) or nil
+                local toMax = cap >= 300 and toRank or s < 300 and ns.AddRanks(ns.PlanMoney((ns.LevelPlan(line, s, 300, ctx)), ctx), line, mx, 300) or nil -- the same plan when the next cap is 300
                 mine[#mine + 1] = { kind = "prof", line = line, me = true, sub = string.format("Skill %d / %d", s, mx),
                     a = toRank and (string.format("to %d: ", cap) .. money(math.max(0, toRank.net))) or "300 · done",
                     b = toMax and cap < 300 and ("to 300: " .. money(math.max(0, toMax.net))) or nil,
@@ -3057,7 +3057,7 @@ local function overviewItems()
         table.sort(others, function(x, y) return x.sort < y.sort end)
         local fish = { kind = "prof", line = ns.FISHING, me = fishSkill > 0, sub = fishSkill > 0 and string.format("Skill %d", fishSkill) or "not learned",
                        a = "~" .. ns.FishCatches(math.max(1, fishSkill), 300) .. " fish to 300", b = "free", tipText = "Costs nothing but time: the Fishing page shows where to fish." }
-        overviewCache = { key = key, pkey = pkey, rowOf = rowOf, mine = mine, others = others, fish = fish, pending = pending or nil }
+        overviewCache = { key = key, pkey = pkey, rowOf = rowOf, mine = mine, others = others, fish = fish, pending = pending or nil, pendingMine = pendingMine or nil }
         if pending and C_Timer then C_Timer.After(0, function() if P:IsShown() and P.overview then P.Render() end end) end
     end
     local c, out = overviewCache, {}
@@ -3082,8 +3082,10 @@ end
 local function warmOverview()
     if P:IsShown() then return end -- open: its own renders plan the rest frame by frame
     if InCombatLockdown() then return C_Timer.After(5, warmOverview) end
+    warming = true
     local ok = ns.Try("overview warm-up", overviewItems) -- a plan that throws must not retry every second
-    if ok and overviewCache and overviewCache.pending then C_Timer.After(1, warmOverview) end
+    warming = false
+    if ok and overviewCache and overviewCache.pendingMine then C_Timer.After(1, warmOverview) end
 end
 do
     local w = CreateFrame("Frame")
@@ -4002,6 +4004,24 @@ function P.TrainerSelect(spell)
     return true
 end
 
+function ns.PerfCommand(off)
+    if not CraftifyDB.perf and not off then
+        CraftifyDB.perf, CraftifyDB.perfLog = true, {}
+        print(ns.CHAT .. string.format(ns.Tr("perf: on. Anything Craftify does that takes over %d ms is noted. Play as usual (log in, open the auction and a profession), then type /craftify perf again."), ns.PERF_MS))
+        return
+    end
+    local by, list = {}, {}
+    for _, e in ipairs(CraftifyDB.perfLog or {}) do
+        local b = by[e[1]]
+        if not b then b = { e[1], 0, 0 }; by[e[1]] = b; list[#list + 1] = b end
+        b[2], b[3] = b[2] + 1, math.max(b[3], e[2])
+    end
+    table.sort(list, function(a, b) return a[3] > b[3] end)
+    if not list[1] then print(ns.CHAT .. string.format(ns.Tr("perf: nothing took over %d ms."), ns.PERF_MS)) end
+    for i = 1, math.min(10, #list) do print(ns.CHAT .. string.format(ns.Tr("perf: %s: %d times, the slowest %d ms"), list[i][1], list[i][2], list[i][3])) end
+    if off then CraftifyDB.perf, CraftifyDB.perfLog = nil, nil; print(ns.CHAT .. ns.Tr("perf: off.")) end
+end
+
 -- ---------- events ----------
 local trainerPending, trainerOpening = false, false
 local ev = CreateFrame("Frame")
@@ -4196,6 +4216,13 @@ SlashCmdList.CRAFTIFY = function(msg)
     if msg == "workshop" or msg == "market" then if ns.ShowWorkshop then ns.ShowWorkshop() end; return end
     if msg == "dev log clear" then CraftifyDB.log = {}; print(ns.CHAT .. ns.Tr("log cleared.")); return end
     if msg == "dev mark3d" then if ns.Probe3D then ns.Probe3D() end; return end
+    if msg == "dev collect on" or msg == "dev collect off" then -- the full collector for the data pipeline (Collect.lua)
+        CraftifyDB.devCollect = msg == "dev collect on" or nil
+        print(ns.CHAT .. ns.Tr(CraftifyDB.devCollect and "developer collection: on (every recipe, trainer service, vendor good and flight path is saved)." or "developer collection: off (only what Craftify reads back is saved)."))
+        return
+    end
+    -- /craftify perf: on (records anything over ns.PERF_MS), again: what was slow, grouped; "perf off" stops it
+    if msg == "perf" or msg == "perf off" then ns.PerfCommand(msg == "perf off"); return end
     if msg == "fishmap" then
         CraftifyDB.fishMap = (CraftifyDB.fishMap ~= true) or nil -- always on <-> only while Fishing is picked
         print(ns.CHAT .. ns.Tr(CraftifyDB.fishMap and "fishing map shown." or "fishing map hidden."))

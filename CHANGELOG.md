@@ -2,6 +2,15 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.1] — 2026-12-13
+
+### Performance
+- **Faster login, /reload and logout.** Craftify's saved file shrinks from about 3 MB to about 0.6 MB the first time you log in with this version. The game reads that file at every login and writes it at every logout. Craftify had been saving a full copy of every recipe, trainer and merchant it saw. That copy now comes from the add-on's own data. Your own records stay: where trainers and vendors stand, limited stock, your drops, writs, and the game's "where from" text for the few recipes Craftify has no source for. The test log keeps its newest 1500 entries, plus your sales for 30 days.
+- **No more freeze when you open a profession.** Craftify used to re-read every recipe in the window two or three times, and again after every craft or list change. Now it reads each recipe once when the window opens, a few per frame, and reads the list again only when your skill or the number of recipes changes.
+- **A lighter auction house.** A page of search results, or a full scan of your bags, now builds the writ board once instead of once per writ. After each of your searches, Auctionator's fresh prices are still picked up, but the hunt for new writ ids runs after a full scan or at most every 5 minutes, not after every search. Auctionator prices are read when you log in, so opening the auction no longer throws away the profession overview.
+- **Calmer first minute.** After login, Craftify prepares only your own professions in the background. The others are planned when you open the page. A re-plan now asks the game for each item count once, not up to 1400 times.
+- **`/craftify perf`** notes anything Craftify does that takes over 30 ms. Play as usual, then type it again to see what was slow. `/craftify perf off` stops it.
+
 ## [2.2.0] — 2026-12-12
 
 ### Added

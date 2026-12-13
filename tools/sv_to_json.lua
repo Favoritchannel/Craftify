@@ -1,11 +1,12 @@
--- Reads CraftPath's collected data out of the game's SavedVariables file (read-only) and writes it as JSON for build_db.py.
--- usage: lua5.1 tools/sv_to_json.lua <SavedVariables\CraftPath.lua> <out.json>
+-- Reads Craftify's collected data out of the game's SavedVariables file (read-only) and writes it as JSON for build_db.py.
+-- usage: lua5.1 tools/sv_to_json.lua <SavedVariables\Craftify.lua> <out.json>
 local src, out = arg[1], arg[2]
 local env = {}
 local chunk = assert(loadfile(src))
 setfenv(chunk, env) -- the file only assigns tables; it runs with no access to anything else
 chunk()
-local c = env.CraftPathDB and env.CraftPathDB.collect or {}
+local db = env.CraftifyDB or env.CraftPathDB -- the add-on was called CraftPath before 2.1
+local c = db and db.collect or {}
 
 local function esc(s) return (s:gsub('[%c"\\]', function(ch) return string.format("\\u%04x", ch:byte()) end)) end
 local function enc(v)

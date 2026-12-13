@@ -10,7 +10,19 @@ ns.CHAT = "|cffffd100Craftify:|r " -- the prefix of every chat line
 ns.makeMemo = {} -- item -> "make"/"buy", the last answer for the player's plans (this session)
 local listeners = {}
 function ns.On(fn) listeners[#listeners + 1] = fn end
-function ns.Changed() for _, fn in ipairs(listeners) do pcall(fn) end end
+-- one re-plan or one redraw asks the game for each item's count once (it asked ~1400 times per profession list update);
+-- the scope ends with the call, so a later bag change is always read fresh
+local counts
+function ns.CountScope(fn, ...)
+    if counts then return fn(...) end
+    counts = {}
+    local ok, a, b, c = pcall(fn, ...)
+    counts = nil
+    if not ok then error(a, 0) end
+    return a, b, c
+end
+local function changed() for _, fn in ipairs(listeners) do pcall(fn) end end
+function ns.Changed() ns.CountScope(changed) end
 
 -- secret values (Forever, modern engine: unit names, chat text, cooldowns in combat or instances) can't be compared, indexed,
 -- used as table keys or in arithmetic. true when any argument is one (issecretvalue read each call: the offline test stubs it)
@@ -68,14 +80,26 @@ function ns.Faction() return UnitFactionGroup("player") == "Alliance" and "A" or
 -- ---------- test log ----------
 -- CraftifyDB.log: crafts with skill before/after and the chance we expected, route materials coming in and out of
 -- the bags, auction purchases, and every change of the plan (what to buy, before -> after). /craftpath log = summary.
--- 5000: entries stay small, a step is 2 entries
-local LOG_MAX = 5000 -- the test log stays bounded: saved-variable size slows login/logout (review)
+-- The newest LOG_MAX entries (~2 days of steady crafting), plus the older ones something still reads: your sales for the
+-- sell-through (Ledger.lua, 14 days), stage and step ends (report), route changes (achievements), for LOG_KEEP_DAYS.
+-- The whole saved file is read at every login and written at every logout: 5000 entries were ~0.9 MB of it.
+local LOG_MAX, LOG_KEEP_DAYS = 1500, 30
+local function kept(e) return e.k == "post" or e.k == "sold" or e.k == "expired" or e.k == "income" or e.k == "incomeEst"
+    or e.k == "route" or e.k == "journey" or e.k == "rank" or (e.k == "quest" and e.estimate) or (e.k == "step" and e.ph == "end") end
+function ns.LogTrim(L)
+    if type(L) ~= "table" or #L <= LOG_MAX then return L end
+    local out, cut, since = {}, #L - LOG_MAX, time() - LOG_KEEP_DAYS * 86400
+    for i, e in ipairs(L) do
+        if i > cut or (type(e) == "table" and kept(e) and (e.t or 0) >= since) then out[#out + 1] = e end
+    end
+    return out
+end
 function ns.Log(e)
     if not CraftifyDB then return end
     CraftifyDB.log = CraftifyDB.log or {}
     local L = CraftifyDB.log
     e.t = time(); L[#L + 1] = e
-    while #L > LOG_MAX do table.remove(L, 1) end
+    if #L > LOG_MAX + 200 then CraftifyDB.log = ns.LogTrim(L) end -- one pass every 200 entries (table.remove(L, 1) moved all 5000 each time)
 end
 -- the plan's expected price per unit of an item (its shopping row), nil when the plan doesn't buy it: the log compares
 -- what a purchase really cost each with this and marks buys of items not on the list as off-plan
@@ -101,9 +125,20 @@ function ns.LogError(where, err)
     if #E > 50 then table.remove(E, 1) end
     ns.Log({ k = "error", where = where, msg = msg })
 end
+-- /craftify perf: any handler or timer slower than PERF_MS is kept (CraftifyDB.perfLog, the 50 newest) - off by default
+ns.PERF_MS = 30
+function ns.PerfNote(where, ms)
+    if ms < ns.PERF_MS then return end
+    local L = CraftifyDB.perfLog or {}
+    CraftifyDB.perfLog = L
+    L[#L + 1] = { where, math.floor(ms + 0.5), time() }
+    if #L > 50 then table.remove(L, 1) end
+end
 function ns.Try(where, fn, ...) -- pcall that leaves a trace
+    local t0 = CraftifyDB and CraftifyDB.perf and debugprofilestop and debugprofilestop()
     local ok, err = pcall(fn, ...)
     if not ok then ns.LogError(where, err) end
+    if t0 then ns.PerfNote(where:find("event$") and (where .. " " .. tostring((select(2, ...)))) or where, debugprofilestop() - t0) end
     return ok
 end
 -- an event handler or a hook that logs its errors instead of losing them (review #11)
@@ -318,8 +353,11 @@ function ns.LineClientName(line)
     end
 end
 
--- the profession open in the game window, and its learned recipes (kept per character between sessions)
-local function readOpen()
+-- the profession open in the game window, and its learned recipes (kept per character between sessions).
+-- Read when the window opens, and again only when the skill or the recipe count moved (the list update fires on every
+-- craft, filter and scroll); READ_PER_FRAME recipes a frame, so a long list never stalls one frame.
+local READ_PER_FRAME, lastRead, readToken = 80, nil, 0
+local function readOpen(force)
     local api = C_TradeSkillUI
     if not api or not api.GetAllRecipeIDs then return end
     -- someone else's profession (a link in chat, a guild member's): not yours, don't overwrite what you know (review)
@@ -327,7 +365,19 @@ local function readOpen()
     local known, line, learned = CraftifyCharDB.known, nil, {}
     local base = safe(api.GetBaseProfessionInfo)
     local skill = base and base.skillLevel
-    for _, id in ipairs(safe(api.GetAllRecipeIDs) or {}) do
+    local ids = safe(api.GetAllRecipeIDs) or {}
+    local key = tostring(base and base.professionID) .. ":" .. tostring(skill) .. ":" .. #ids
+    if not force and key == lastRead then return end
+    lastRead = key
+    readToken = readToken + 1
+    local token, i = readToken, 0
+    local finish
+    local function step()
+        if token ~= readToken then return end -- a newer read took over
+        for _ = 1, READ_PER_FRAME do
+            i = i + 1
+            local id = ids[i]
+            if not id then return finish() end
         local info = safe(api.GetRecipeInfo, id)
         local r = ns.RECIPES[id]
         if info and info.learned then learned[id] = true; if r then line = line or r[1] end end
@@ -356,13 +406,19 @@ local function readOpen()
                 if not (type(gh[id]) == "table" and (gh[id].skill or 999) <= skill) then gh[id] = { skill = skill, at = time(), ups = 0, game = true } end
             end
         end
+        end
+        C_Timer.After(0, function() ns.Try("readOpen", step) end)
     end
-    if base and base.professionID and ns.LINE_NAMES[base.professionID] then line = base.professionID end
-    if line and next(learned) then
-        for id in pairs(known) do local r = ns.RECIPES[id]; if r and r[1] == line then known[id] = nil end end
+    function finish()
+        if InCombatLockdown() then lastRead = nil; return end -- a fight began meanwhile: read again next time
+        if base and base.professionID and ns.LINE_NAMES[base.professionID] then line = base.professionID end
+        if line and next(learned) then
+            for id in pairs(known) do local r = ns.RECIPES[id]; if r and r[1] == line then known[id] = nil end end
+        end
+        for id in pairs(learned) do known[id] = true end
+        if line and line == ns.state.line then ns.ReplanSoon("profession window") elseif line then ns.Select(line) end
     end
-    for id in pairs(learned) do known[id] = true end
-    if line and line == ns.state.line then ns.ReplanSoon("profession window") elseif line then ns.Select(line) end
+    step()
 end
 
 -- one craft fires a burst (recipe list, skill, bags): re-plan once after it settles, not three times (review)
@@ -769,7 +825,9 @@ function ns.StageNet(id)
 end
 
 -- the plan for the selected profession: steps, totals, shopping, cost table, rare recipes
-function ns.Recalc()
+local recalc
+function ns.Recalc() return ns.CountScope(recalc) end
+function recalc()
     local st = ns.state
     if not st.line then ns.plan = nil; ns.Changed(); return end
     local asked = ns.recalcWhy == "you asked"
@@ -1245,6 +1303,7 @@ end
 -- route v2 W6: Auctionator's second net over the writ id range (known writ ids ± 300, at most 1200 ids). A writ it saw
 -- today joins the board as collected (ns.SeenItem, src "auctionator"); an item the client hasn't cached is asked for, so
 -- the next pull can name it. Returns the writ ids found.
+local notWrit = {} -- WritNet: ids seen with a name that is no writ (true), or asked to load their name (false, once)
 function ns.WritNet()
     local lo, hi
     local function span(id) if type(id) == "number" and id > 0 then lo, hi = math.min(lo or id, id), math.max(hi or id, id) end end
@@ -1252,24 +1311,34 @@ function ns.WritNet()
     for id in pairs(CraftifyDB.collect and CraftifyDB.collect.writs or {}) do span(id) end
     local out = {}
     if not lo then return out end
-    for id = lo - 300, math.min(hi + 300, lo - 300 + 1199) do
-        if ns.AuctionatorRecent(id) then
-            local kind = ns.SeenItem and ns.SeenItem(id, nil, "auctionator")
-            if kind == "writ" then out[#out + 1] = id
-            elseif not kind and C_Item and C_Item.RequestLoadItemDataByID then safe(C_Item.RequestLoadItemDataByID, id) end
+    ns.SeenBatch(function()
+        for id = lo - 300, math.min(hi + 300, lo - 300 + 1199) do
+            if notWrit[id] ~= true and ns.AuctionatorRecent(id) then
+                local kind = ns.SeenItem and ns.SeenItem(id, nil, "auctionator")
+                if kind == "writ" then out[#out + 1] = id
+                elseif not kind then
+                    local named = C_Item and C_Item.GetItemNameByID and safe(C_Item.GetItemNameByID, id)
+                    if named then notWrit[id] = true -- named and not a writ or crate: never one (this session)
+                    elseif notWrit[id] == nil and C_Item and C_Item.RequestLoadItemDataByID then notWrit[id] = false; safe(C_Item.RequestLoadItemDataByID, id) end
+                end
+            end
         end
-    end
+    end)
     return out
 end
 -- the plan's and the writs' items Auctionator saw today: into our saved prices (no auction searches)
-function ns.PullAuctionator()
+local writNetAt
+function ns.PullAuctionator(full)
     local ids, seen, need = {}, {}, {}
     local function add(id) if id and id > 0 and not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
     if ns.plan then
         for _, it in ipairs(ns.plan.shopping or {}) do if it.source ~= "craft" then add(it.id); need[it.id] = it.count end end
         for _, st in ipairs(ns.plan.steps or {}) do local r = ns.RECIPES[st.spell]; add(r and r[2]) end
     end
-    for _, id in ipairs(ns.WritNet()) do add(id) end -- W6 first: a writ found there joins the scan list below
+    -- W6 first: a writ found there joins the scan list below. Auctionator writes after every search of yours: the net is cast
+    -- after its full scan, else at most every 5 minutes (it asked Auctionator ~2400 times per search)
+    local now = GetTime and GetTime() or 0
+    if full or not writNetAt or now - writNetAt >= 300 then writNetAt = now; for _, id in ipairs(ns.WritNet()) do add(id) end end
     if ns.WritScanList and ns.WritMe then local w = ns.WritScanList(ns.Ctx(), ns.WritMe()); for _, id in ipairs(w) do add(id) end end
     local n, changed = 0, 0
     for _, id in ipairs(ids) do
@@ -1298,7 +1367,7 @@ local function scanArrived() -- the game handed the auction over; give Auctionat
         arrivedPending = false
         if scanTimer then scanTimer:Cancel(); scanTimer = nil end
         ns.auctionatorScanning = nil
-        pcall(ns.PullAuctionator)
+        ns.Try("auctionator scan", ns.PullAuctionator, true)
     end)
 end
 ns.ScanStarted, ns.ScanArrived = scanStarted, scanArrived -- the offline test calls these
@@ -1308,9 +1377,12 @@ ns.ScanStarted, ns.ScanArrived = scanStarted, scanArrived -- the offline test ca
 -- route v2 U4: what the bank held at your last visit (CraftifyCharDB.bankSnap[id]) is a floor for the count with the bank.
 -- shortcut: bank count fallback until the Forever client is checked (remove if GetItemCount includes the bank at login)
 function ns.Have(id)
+    local m = counts and id and counts[id]
+    if m then return m end
     local n = safe(C_Item.GetItemCount, id, true, false, true, true) or 0
     local snap = not ns.bankOpen and type(CraftifyCharDB) == "table" and type(CraftifyCharDB.bankSnap) == "table" and CraftifyCharDB.bankSnap[id]
     if type(snap) == "number" and snap > 0 then n = math.max(n, ns.InBags(id) + snap) end
+    if counts and id then counts[id] = n end
     return n
 end
 -- the bank is open: what it holds now, per material and recipe item (the open bank is the truth, so no floor meanwhile)
@@ -1419,7 +1491,13 @@ function ns.Greys()
     end
     return out, #out, worth
 end
-function ns.InBags(id) return safe(C_Item.GetItemCount, id, false) or 0 end -- bags only: what you can craft with right now
+function ns.InBags(id) -- bags only: what you can craft with right now
+    local m = counts and type(id) == "number" and counts[-id]
+    if m then return m end
+    local n = safe(C_Item.GetItemCount, id, false) or 0
+    if counts and type(id) == "number" then counts[-id] = n end
+    return n
+end
 -- in the mailbox when you last looked (rescanned whenever you take a letter, so taken items aren't counted twice)
 function ns.InMail(id) local m = CraftifyCharDB.mail and CraftifyCharDB.mail.items; return m and m[id] or 0 end
 -- yours, so not to buy: bags + bank + mailbox
@@ -1665,7 +1743,7 @@ for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "SKILL_LINES_CHANGED", "TRA
                      "PLAYER_REGEN_DISABLED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
-local pending, pendingSkill = false, false
+local pending, pendingSkill, openForce = false, false, false
 ev:SetScript("OnEvent", function(...) ns.Try("core event", ns.CoreOnEvent, ...) end) -- errors logged (review #11)
 ns.CoreOnEvent = (function(_, e, a1, a2, a3)
     if e == "ADDON_LOADED" then
@@ -1681,6 +1759,8 @@ ns.CoreOnEvent = (function(_, e, a1, a2, a3)
         if CraftifyDB.routeMode == nil and CraftifyDB.welcomed then CraftifyDB.routeMode = "balanced" end
         ns.ApplyRouteMode(CraftifyDB.routeMode) -- Budget / Balanced / Fast (Prices.lua)
         ns.ChanceBackfill(); ns.chanceAdj = nil -- the skill-up counts from the crafts already logged (once), this account's DB
+        CraftifyDB.log = ns.LogTrim(CraftifyDB.log)
+        if ns.CompactCollect then ns.CompactCollect() end -- Collect.lua: players keep only what the add-on reads back
         -- keep saved data from growing forever: old auction checks (2 weeks), characters not seen for 90 days (review)
         local now = time()
         for id, s in pairs(CraftifyDB.scanned) do
@@ -1770,6 +1850,9 @@ ns.CoreOnEvent = (function(_, e, a1, a2, a3)
                 C_Timer.After(3, function() due = false; ns.Try("auctionator update", ns.PullAuctionator) end)
             end)
         end
+        -- Auctionator's prices fresh from the start: before, the first auction or profession window flushed every cost and
+        -- threw away the overview planned after login (that window then planned it all again)
+        if not ns.externalFresh and ns.ExternalSource() then ns.externalFresh = true; ns.PricesChanged() end
         if CraftifyCharDB.lastLine == ns.FISHING then CraftifyCharDB.lastLine = nil end -- saved by an older version
         if CraftifyCharDB.lastLine then pcall(ns.Select, CraftifyCharDB.lastLine) end
     elseif e == "SKILL_LINES_CHANGED" or e == "QUEST_TURNED_IN" or e == "LEARNED_SPELL_IN_TAB" or e == "SKILL_LINE_SPECS_RANKS_CHANGED" then
@@ -1788,10 +1871,16 @@ ns.CoreOnEvent = (function(_, e, a1, a2, a3)
         check()
         if e ~= "SKILL_LINES_CHANGED" then C_Timer.After(1.5, check) end
     elseif e == "NEW_RECIPE_LEARNED" and a1 and ns.RECIPES[a1] then -- learned at the trainer (the profession window is shut)
-        CraftifyCharDB.known[a1] = true
+        CraftifyCharDB.known[a1] = true; lastRead = nil
         if ns.state.line then ns.recalcWhy = "learned a recipe"; ns.Try("recalc", ns.Recalc) end
-    elseif not pending then -- the recipe list comes in bursts while the window fills
+    else -- the recipe list comes in bursts while the window fills
+        openForce = openForce or e == "TRADE_SKILL_SHOW"
+        if pending then return end
         pending = true
-        C_Timer.After(0.4, function() pending = false; if not InCombatLockdown() then ns.Try("readOpen", readOpen) end end)
+        C_Timer.After(0.4, function()
+            local force = openForce
+            pending, openForce = false, false
+            if not InCombatLockdown() then ns.Try("readOpen", readOpen, force) end
+        end)
     end
 end)

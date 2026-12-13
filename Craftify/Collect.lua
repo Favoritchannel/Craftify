@@ -5,15 +5,58 @@
 --   trainer window:    every service with its skill requirement, cost and rank; the trainer and where it stands
 --   merchant window:   every item with its price and stock; the vendor and where it stands
 -- Saved in CraftifyDB.collect (SavedVariables); tools/sv_to_json.lua + build_db.py read it out of the game folder.
+-- The full collection is a developer switch (/craftify dev collect on): players keep only what Craftify reads back
+-- (trainer and vendor spots, limited stock, your loot, writs, the game's text for recipes our data has no source for);
+-- everything else comes from the shipped Data_*.lua tables. A big saved file slows every login, /reload and logout.
 local _, ns = ...
 local safe = ns.safe
 
+function ns.DevCollect() return CraftifyDB and CraftifyDB.devCollect == true end
 local function store()
     CraftifyDB.collect = CraftifyDB.collect or {}
     local c = CraftifyDB.collect
-    c.v = 1
+    c.v = c.v or 2
     c.recipes, c.trainers, c.vendors, c.items = c.recipes or {}, c.trainers or {}, c.vendors or {}, c.items or {}
     return c
+end
+-- the colours a recipe was seen in: col[colour + 1] = { lowest skill, highest skill } (0 orange .. 3 grey); was a
+-- seen[skill] = colour list of up to 300 entries per recipe
+local function sawColour(r, skill, colour)
+    r.col = r.col or {}
+    local k = colour + 1
+    local x = r.col[k]
+    if not x then r.col[k] = { skill, skill }
+    else x[1], x[2] = math.min(x[1], skill), math.max(x[2], skill) end
+end
+-- once per load (ADDON_LOADED): old seen lists become col; without the developer switch only what the add-on reads stays
+function ns.CompactCollect()
+    local c = CraftifyDB and CraftifyDB.collect
+    if type(c) ~= "table" then return end
+    local dev = ns.DevCollect()
+    if c.v == 2 and c.dev == dev then return end
+    for id, r in pairs(c.recipes or {}) do
+        if type(r) ~= "table" then c.recipes[id] = nil
+        elseif dev then
+            for sk, colour in pairs(r.seen or {}) do if type(sk) == "number" and type(colour) == "number" then sawColour(r, sk, colour) end end
+            r.seen, r.t, r.cat, r.ups = nil, nil, nil, nil
+        elseif type(r.src) == "string" then c.recipes[id] = { src = r.src } -- CollectedSource
+        else c.recipes[id] = nil end
+    end
+    if not dev then
+        c.items, c.mapBounds, c.taxi, c.catch = {}, nil, nil, nil
+        for _, t in pairs(c.trainers or {}) do if type(t) == "table" then t.services = nil end end
+        for _, v in pairs(c.vendors or {}) do if type(v) == "table" then v.goods = ns.KeepGoods(v.goods) end end
+    end
+    c.v, c.dev = 2, dev
+end
+-- a player's vendor record keeps only the stock of what LimitedVendor is asked about (vendor materials, limited herbs)
+function ns.KeepGoods(goods)
+    if type(goods) ~= "table" then return nil end
+    local out
+    for id, g in pairs(goods) do
+        if (ns.VENDOR_MATS and ns.VENDOR_MATS[id]) or (ns.VENDOR_LIMITED and ns.VENDOR_LIMITED[id]) or ns.LIMITED[id] then out = out or {}; out[id] = g end
+    end
+    return out
 end
 
 -- where you stand: the map id (language-free) and percent coordinates; nil inside instances
@@ -60,7 +103,7 @@ end
 -- uiMap bounds of every zone, from the client (for tools/make_cleanroom.py: zone names of world points without any
 -- third-party table); read-only C_Map calls, once per login
 function ns.CollectMapBounds()
-    if not (C_Map and C_Map.GetMapChildrenInfo and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return end
+    if not ns.DevCollect() or not (C_Map and C_Map.GetMapChildrenInfo and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return end
     local o = {}
     for _, cont in ipairs({ 1414, 1415 }) do
         for _, m in ipairs(safe(C_Map.GetMapChildrenInfo, cont, nil, true) or {}) do
@@ -98,12 +141,15 @@ end
 
 -- name, quality and vendor sell price of an item the game has in its cache (asked again next time if not yet)
 local function item(c, id)
-    if not id or c.items[id] then return end
+    if not id or c.items[id] or not ns.DevCollect() then return end
     local name, _, quality, _, _, _, _, _, _, _, sell = safe(GetItemInfo, id)
     if name then c.items[id] = { name, quality, sell or 0 } end
 end
 
 -- ---- profession window
+-- players: only recipes the shipped data has no source for, the game's "where from" text, each asked once a session.
+-- Developer switch: every recipe once per profession and skill, PER_FRAME recipes a frame (a full read froze the game).
+local askedSrc, collectedAt, PER_FRAME = {}, {}, 40
 function ns.CollectProfession()
     local api = C_TradeSkillUI
     if not api or not api.GetAllRecipeIDs then return 0 end
@@ -116,16 +162,43 @@ function ns.CollectProfession()
     local own = ns.Skill and ns.Skill(line)
     if type(own) == "number" and own > 0 then skill = own end
     local c, n = store(), 0
-    for _, id in ipairs(safe(api.GetAllRecipeIDs) or {}) do
+    local ids = safe(api.GetAllRecipeIDs) or {}
+    if not ns.DevCollect() then
+        for _, id in ipairs(ids) do
+            local known = ns.RECIPES and ns.RECIPES[id]
+            if not askedSrc[id] and (not known or known[8] == "?") and not (c.recipes[id] and c.recipes[id].src) and api.GetRecipeSourceText then
+                askedSrc[id] = true
+                local t = safe(api.GetRecipeSourceText, id)
+                if type(t) == "string" and t ~= "" and not ns.Secret(t) then c.recipes[id] = { src = t }; n = n + 1 end
+            end
+        end
+        return n
+    end
+    if collectedAt[line] == skill then return 0 end
+    collectedAt[line] = skill
+    local i = 0
+    local function chunk()
+        for _ = 1, PER_FRAME do
+            i = i + 1
+            local id = ids[i]
+            if not id then return end
+            ns.CollectRecipe(c, api, id, line, skill)
+        end
+        C_Timer.After(0, function() ns.Try("collect recipes", chunk) end)
+    end
+    chunk()
+    return #ids
+end
+function ns.CollectRecipe(c, api, id, line, skill)
+    do
         local info = safe(api.GetRecipeInfo, id)
         if info then
             local r = c.recipes[id] or {}
             c.recipes[id] = r
-            r.line, r.name, r.learned, r.grey, r.cat, r.ups = line, info.name, info.learned and true or nil, info.maxTrivialLevel, info.categoryID, info.numSkillUps
+            r.line, r.name, r.learned, r.grey = line, info.name, info.learned and true or nil, info.maxTrivialLevel
             local known = ns.RECIPES and ns.RECIPES[id]
             if skill and type(info.relativeDifficulty) == "number" and (not known or known[1] == line) then -- the colour at this skill (0 orange .. 3 grey): narrows the yellow/green skills
-                r.seen = r.seen or {}
-                r.seen[skill] = info.relativeDifficulty
+                sawColour(r, skill, info.relativeDifficulty)
             end
             if (not r.regs or time() - (r.regsT or 0) > 86400) and api.GetRecipeSchematic then -- reagents and output, re-read once a day: a hotfix can change them
                 r.regsT = time()
@@ -145,11 +218,8 @@ function ns.CollectProfession()
                 local t = safe(api.GetRecipeSourceText, id)
                 if type(t) == "string" and t ~= "" and not ns.Secret(t) then r.src = t end
             end
-            r.t = time()
-            n = n + 1
         end
     end
-    return n
 end
 
 -- the game's own "where from" text of a recipe (collected above), one line without colour codes; nil if never seen
@@ -178,7 +248,7 @@ function ns.CollectTrainer()
             list[#list + 1] = { name, sub ~= "" and sub or nil, skillRank, safe(GetTrainerServiceCost, i), safe(GetTrainerServiceLevelReq, i), skillName }
         end
     end
-    c.trainers[npc] = { name = safe(UnitName, "npc"), at = here(), services = list, t = time() }
+    c.trainers[npc] = { name = safe(UnitName, "npc"), at = here(), services = ns.DevCollect() and list or nil, t = time() }
     -- your price factor at trainers (reputation discounts, perks): a rank's price against its base
     local ratios = {}
     for _, sv in ipairs(list) do
@@ -239,7 +309,7 @@ function ns.CollectMerchant()
             item(c, id)
         end
     end
-    c.vendors[npc] = { name = safe(UnitName, "npc"), at = here(), goods = goods, t = time() }
+    c.vendors[npc] = { name = safe(UnitName, "npc"), at = here(), goods = ns.DevCollect() and goods or ns.KeepGoods(goods), t = time() }
     ns.ApplyCollectedPlaces()
     if ns.LimitedReset then ns.LimitedReset() end -- what's limited may have changed
     -- your price factor at vendors (reputation discount): unit price against the data's base price
@@ -379,6 +449,15 @@ function ns.ParseBundles(text)
     end
     return out
 end
+local batch -- SeenBags / SeenBrowse / WritNet: the writ board is built once after the whole list, not once per writ
+function ns.SeenBatch(fn, force)
+    batch = false
+    local ok, err = pcall(fn)
+    local any = batch
+    batch = nil
+    if any or force then ns.BuildWrits() end
+    if not ok then error(err, 0) end
+end
 local function textOf(lines)
     if type(lines) == "function" then lines = lines() end
     if type(lines) ~= "table" then return nil end
@@ -411,7 +490,7 @@ function ns.SeenItem(id, lines, src)
             local rest = name:sub(#wp + 1):gsub("^[%s:%-]+", "")
             r.item = ns.ProductByName(rest) or ns.ItemByName(rest) or ns.ProductNear(rest) or r.item
         end
-        ns.BuildWrits()
+        if batch == nil then ns.BuildWrits() else batch = true end
         return "writ"
     end
     if ns.CRATE_IDS[id] and not c.cratePrefix[loc] then c.cratePrefix[loc] = name:match("^(.-)%s*:") end
@@ -432,6 +511,7 @@ end
 function ns.SeenBags()
     local api = C_Container
     if not (api and api.GetContainerNumSlots and api.GetContainerItemInfo) then return end
+    if batch == nil then return ns.SeenBatch(ns.SeenBags) end
     for bag = 0, 4 do
         for slot = 1, safe(api.GetContainerNumSlots, bag) or 0 do
             local info = safe(api.GetContainerItemInfo, bag, slot)
@@ -446,6 +526,7 @@ function ns.SeenBags()
 end
 -- auction browse results (any search you make): writs and crates recorded, their cheapest lot kept as a price
 function ns.SeenBrowse()
+    if batch == nil then return ns.SeenBatch(ns.SeenBrowse) end
     local list = C_AuctionHouse and C_AuctionHouse.GetBrowseResults and safe(C_AuctionHouse.GetBrowseResults)
     for _, r in ipairs(type(list) == "table" and list or {}) do
         local id = r.itemKey and r.itemKey.itemID
@@ -532,7 +613,7 @@ function ns.CollectTaxi()
     local map = (GetTaxiMapID and num(safe(GetTaxiMapID))) or (C_Map and num(safe(C_Map.GetBestMapForUnit, "player")))
     local list = api and api.GetAllTaxiNodes and map and safe(api.GetAllTaxiNodes, map)
     if type(list) ~= "table" then return end
-    local t = tstore()
+    local t = ns.DevCollect() and tstore() or { nodes = {}, fare = {}, hops = {} } -- players: read, not kept
     CraftifyCharDB.taxiKnown = CraftifyCharDB.taxiKnown or {}
     local known, st = CraftifyCharDB.taxiKnown, Enum and Enum.FlightPathState or {}
     local CUR, REACH = st.Current or 0, st.Reachable or 1
@@ -590,7 +671,7 @@ function ns.CollectFlight(e)
         local f, to = flight, ns.NearTaxiNode()
         flight = nil
         local dt = now - f.t
-        if f.from and to and to ~= f.from and dt >= 20 and dt <= 1800 then
+        if f.from and to and to ~= f.from and dt >= 20 and dt <= 1800 and ns.DevCollect() then
             local t, k = tstore(), f.from .. ">" .. to
             local r = t.timed[k] or { 0, 0 }
             t.timed[k] = { r[1] + math.floor(dt + 0.5), r[2] + 1 }
@@ -620,7 +701,7 @@ function ns.CollectLoot()
         local id = type(link) == "string" and not ns.Secret(link) and tonumber(link:match("item:(%d+)"))
         local known = id and ns.ITEMS and ns.ITEMS[id] -- counts are loots that had the item (a drop rate), not stack sizes
         if fishing then
-            if known and type(zone) == "number" then
+            if known and type(zone) == "number" and ns.DevCollect() then
                 c.catch = c.catch or {}
                 local z = c.catch[zone] or { n = 0 }
                 c.catch[zone] = z
@@ -671,7 +752,7 @@ local pending = {}
 local function soon(key, fn)
     if pending[key] then return end
     pending[key] = true
-    C_Timer.After(0.5, function() pending[key] = nil; pcall(fn) end)
+    C_Timer.After(0.5, function() pending[key] = nil; ns.Try("collect " .. key, fn) end)
 end
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRAINER_SHOW", "TRAINER_UPDATE", "MERCHANT_SHOW", "MERCHANT_UPDATE",
@@ -683,7 +764,10 @@ end
 ev:SetScript("OnEvent", function(...) ns.Try("collect event", ns.CollectOnEvent, ...) end) -- errors logged (review #11)
 ns.CollectOnEvent = (function(_, e, ...)
     if not CraftifyDB or ns.Secret(...) then return end -- quest ids, rewards and faction lines: skipped when hidden
-    if e == "PLAYER_LOGIN" then ns.ApplyCollectedPlaces(); ns.ApplyCollectedLoot(); ns.BuildWrits(); soon("bags", ns.SeenBags); soon("bounds", function() ns.ApplyCollectedPlaces(); ns.CollectMapBounds() end) -- again once the map data is surely in
+    if e == "PLAYER_LOGIN" then -- spread over the first seconds: nothing here is needed in the first frame
+        ns.ApplyCollectedPlaces(); ns.ApplyCollectedLoot()
+        soon("bags", function() ns.SeenBatch(ns.SeenBags, true) end) -- the writ board, built once with what your bags hold
+        C_Timer.After(2, function() ns.Try("collect places", function() ns.ApplyCollectedPlaces(); ns.CollectMapBounds() end) end) -- again once the map data is surely in
     elseif e == "BAG_UPDATE_DELAYED" then soon("bags", ns.SeenBags)
     elseif e == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or e == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then soon("browse", ns.SeenBrowse)
     elseif e:find("^QUEST_") or e == "CHAT_MSG_COMBAT_FACTION_CHANGE" then ns.CollectWritQuest(e, ...)

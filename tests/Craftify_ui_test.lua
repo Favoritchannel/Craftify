@@ -1557,8 +1557,9 @@ do
     check(ns.EnchantMacro() == "", "another question on screen: does nothing")
     for i = 1, 4 do _G["StaticPopup" .. i] = saved[i] end
 end
--- 25i. the collector: profession, trainer and merchant windows go into CraftifyDB.collect
+-- 25i. the collector: profession, trainer and merchant windows go into CraftifyDB.collect (the developer switch on)
 do
+    CraftifyDB.devCollect = true
     local save = { C_TradeSkillUI.GetAllRecipeIDs, C_TradeSkillUI.GetRecipeInfo, C_TradeSkillUI.GetRecipeSchematic, C_TradeSkillUI.GetBaseProfessionInfo }
     C_TradeSkillUI.GetAllRecipeIDs = function() return { 2387, 999001 } end
     C_TradeSkillUI.GetRecipeInfo = function(id) return { name = "R" .. id, learned = id == 2387, maxTrivialLevel = 60, relativeDifficulty = 2, categoryID = 7 } end
@@ -1568,8 +1569,38 @@ do
     local n = ns.CollectProfession()
     local r = CraftifyDB.collect.recipes[2387]
     local sk = (ns.Skill(197) and ns.Skill(197) > 0) and ns.Skill(197) or 50 -- the skill from your profession list wins over the window's
-    check(n == 2 and r.line == 197 and r.grey == 60 and r.seen[sk] == 2 and r.out == 2570 and r.regs[1] == 2996 and r.regs[4] == 3 and CraftifyDB.collect.recipes[999001].learned == nil,
-        "collector: every recipe of the open profession, learned or not, with reagents and grey skill")
+    check(n == 2 and r.line == 197 and r.grey == 60 and r.col[3][1] == sk and r.col[3][2] == sk and r.out == 2570 and r.regs[1] == 2996 and r.regs[4] == 3 and CraftifyDB.collect.recipes[999001].learned == nil,
+        "collector: every recipe of the open profession, learned or not, with reagents, grey skill and the colour's skill span")
+    local calls = 0
+    C_TradeSkillUI.GetRecipeInfo = function(id) calls = calls + 1; return { name = "R" .. id, learned = true, maxTrivialLevel = 60, relativeDifficulty = 1 } end
+    ns.CollectProfession()
+    check(calls == 0, "collector: the same profession at the same skill is not read twice: " .. calls)
+    -- players (no developer switch): only a recipe our data has no source for is asked about, once; nothing else is kept
+    CraftifyDB.devCollect = nil
+    local src = 0
+    C_TradeSkillUI.GetRecipeSourceText = function(id) src = src + 1; return "Drop: Somebody" end
+    C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionID = 197, skillLevel = 51, maxSkillLevel = 75 } end
+    CraftifyDB.collect = nil
+    ns.CollectProfession(); ns.CollectProfession()
+    local only = CraftifyDB.collect.recipes[999001]
+    check(calls == 0 and src == 1 and only and only.src == "Drop: Somebody" and only.line == nil and CraftifyDB.collect.recipes[2387] == nil and ns.CollectedSource(999001) == "Drop: Somebody",
+        "collector (player): no recipe reads, the unknown recipe's source text once, nothing else saved")
+    C_TradeSkillUI.GetRecipeSourceText = nil
+    -- the saved data of an older version shrinks once: seen lists -> colour spans (developer), or only source texts (player)
+    CraftifyDB.collect = { v = 1, recipes = { [2387] = { line = 197, name = "x", seen = { [50] = 0, [51] = 0, [60] = 1, [70] = 3 }, t = 1, cat = 2, ups = 1 },
+                                              [999001] = { line = 197, src = "Vendor: Somebody", regs = { 1, 2 } } },
+                           items = { [2320] = { "Coarse Thread", 1, 2 } }, trainers = { [5] = { at = { 1, 2, 3 }, services = { { "x" } } } },
+                           vendors = { [6] = { goods = { [2320] = { 10, 1, -1 }, [999999] = { 5, 1, -1 } } } }, mapBounds = {}, taxi = {}, catch = {} }
+    CraftifyDB.devCollect = true; ns.CompactCollect()
+    local c = CraftifyDB.collect
+    check(c.recipes[2387].seen == nil and c.recipes[2387].t == nil and c.recipes[2387].col[1][1] == 50 and c.recipes[2387].col[1][2] == 51 and c.recipes[2387].col[2][1] == 60
+        and c.recipes[2387].col[4][2] == 70 and c.recipes[2387].col[3] == nil and c.items[2320] and c.trainers[5].services, "old saved data (developer): colours kept as skill spans, the rest as it was")
+    CraftifyDB.devCollect = nil; ns.CompactCollect()
+    check(c.recipes[2387] == nil and c.recipes[999001].src == "Vendor: Somebody" and c.recipes[999001].regs == nil and next(c.items) == nil and c.trainers[5].at[2] == 2
+        and c.trainers[5].services == nil and c.mapBounds == nil and c.taxi == nil and c.catch == nil and c.vendors[6].goods[999999] == nil
+        and (c.vendors[6].goods[2320] ~= nil) == (ns.VENDOR_MATS[2320] ~= nil), "old saved data (player): only what the add-on reads back stays")
+    CraftifyDB.devCollect = true
+    CraftifyDB.collect = nil
     C_TradeSkillUI.GetAllRecipeIDs, C_TradeSkillUI.GetRecipeInfo, C_TradeSkillUI.GetRecipeSchematic, C_TradeSkillUI.GetBaseProfessionInfo = save[1], save[2], save[3], save[4]
     local oldNpc, oldGuid, oldSplit = UnitName, UnitGUID, strsplit
     local oldG = { GetNumTrainerServices, GetMerchantNumItems, GetMerchantItemID, GetMerchantItemInfo, GetItemInfo, GetTrainerServiceInfo, GetTrainerServiceSkillReq, GetTrainerServiceCost, GetTrainerServiceLevelReq }
@@ -1610,7 +1641,7 @@ do
     GetMerchantItemInfo, C_MerchantFrame = oldGMI, oldCMF
     UnitName, UnitGUID, strsplit = oldNpc, oldGuid, oldSplit
     GetNumTrainerServices, GetMerchantNumItems, GetMerchantItemID, GetMerchantItemInfo, GetItemInfo, GetTrainerServiceInfo, GetTrainerServiceSkillReq, GetTrainerServiceCost, GetTrainerServiceLevelReq = unpack(oldG, 1, 9)
-    CraftifyDB.collect = nil
+    CraftifyDB.collect, CraftifyDB.devCollect = nil, nil
 end
 -- 25h. novice QA: the words card hides for good; the zone by map id on any language; an old "Quest done" stays away
 do
@@ -4272,9 +4303,13 @@ do
     local expect = 0
     for _, x in ipairs(L) do if x.k == "craft" and x.chance > 0 and x.chance < 100 and x.after >= x.before then expect = expect + 1 end end
     check(n == expect, "logbook: yellow/green crafts counted for chance learning (" .. n .. ")")
-    -- the cap: 5000 newest
-    for i = 1, 5003 - #L do ns.Log({ k = "x" }) end
-    check(#CraftifyDB.log == 5000, "logbook: capped at 5000 entries")
+    -- the cap: the 1500 newest, trimmed in one pass every 200; older sales stay 30 days (the sell-through reads 14)
+    ns.Log({ k = "sold", id = 1, n = 1 }); local sale = CraftifyDB.log[#CraftifyDB.log]
+    ns.Log({ k = "sold", id = 2, n = 1 }); CraftifyDB.log[#CraftifyDB.log].t = time() - 31 * 86400
+    for i = 1, 1701 do ns.Log({ k = "x" }) end
+    local LG, keptSale, oldSale, xs = CraftifyDB.log, false, false, 0
+    for _, e in ipairs(LG) do if e == sale then keptSale = true elseif e.k == "sold" and e.id == 2 then oldSale = true elseif e.k == "x" then xs = xs + 1 end end
+    check(#LG <= 1700 and xs >= 1500 and LG[#LG].k == "x" and keptSale and not oldSale, "logbook: 1500 newest + recent sales kept, older entries go (" .. #LG .. ")")
     CraftifyDB.log, CraftifyDB.chanceObs, ns.chanceAdj, ns.stepNow = {}, nil, nil, {}
     CraftifyCharDB.mail = nil
 end
@@ -6751,6 +6786,11 @@ do
     TaxiNodeCost = function(slot) return slot * 100 end
     GetNumRoutes = function(slot) return slot == 2 and 1 or 2 end
     CraftifyCharDB.taxiKnown, CraftifyCharDB.taxiFrozen = nil, nil
+    if CraftifyDB.collect then CraftifyDB.collect.taxi = nil end
+    fire("TAXIMAP_OPENED"); runTimers() -- a player: the known paths only, the map itself is not kept
+    check(CraftifyCharDB.taxiKnown and CraftifyCharDB.taxiKnown[40] and not (CraftifyDB.collect and CraftifyDB.collect.taxi), "taxi (player): known flight paths kept, the flight map not saved")
+    CraftifyCharDB.taxiKnown = nil
+    CraftifyDB.devCollect = true -- the developer collector keeps nodes, fares, hops and flight times
     fire("TAXIMAP_OPENED"); runTimers()
     local t = CraftifyDB.collect.taxi
     local beforeBP = ns.TaxiKnown()
@@ -6779,6 +6819,7 @@ do
     GetUnitSpeed = function() return 30 end
     fire("PLAYER_STARTED_MOVING"); runTimers()
     check(timed and timed[2] == 1 and math.abs(timed[1] - 199) <= 2 and CraftifyCharDB.groundSpeed == 14, "T15: flight 23>40 timed by control lost/gained (" .. tostring(timed and timed[1]) .. " s, no hook); ground speed capped at 14")
+    CraftifyDB.devCollect = nil
     C_TaxiMap, Enum.FlightPathState, TaxiNodeCost, GetNumRoutes = saveTM, saveE, saveTNC, saveGNR
     UnitPosition, UnitOnTaxi, GetUnitSpeed = saveUP, saveOT, saveGS
     CraftifyCharDB.taxiFrozen, CraftifyCharDB.taxiKnown = nil, nil
@@ -7019,8 +7060,10 @@ do
     C_Map.GetWorldPosFromMapPos = function(m, v) return 1, { x = 1000 - v.x * 500, y = -3000 - v.y * 400 } end
     CreateVector2D = function(x, y) return { x = x, y = y } end
     ns.CollectMapBounds()
+    check(not (CraftifyDB.collect and CraftifyDB.collect.mapBounds), "0.2: a player's saved data keeps no map bounds")
+    CraftifyDB.devCollect = true; ns.CollectMapBounds(); CraftifyDB.devCollect = nil
     local b = CraftifyDB.collect.mapBounds and CraftifyDB.collect.mapBounds[1411]
-    check(b and b[1] == "Durotar" and b[2] == 1 and b[3] == 1000 and b[6] == -3400, "0.2: own uiMap bounds dump for tools/make_cleanroom.py (collect.mapBounds)")
+    check(b and b[1] == "Durotar" and b[2] == 1 and b[3] == 1000 and b[6] == -3400, "0.2: own uiMap bounds dump for tools/make_cleanroom.py (collect.mapBounds, developer switch)")
     C_Map.GetMapChildrenInfo, C_Map.GetWorldPosFromMapPos, CreateVector2D, CraftifyDB.collect.mapBounds = saveCh, saveW, saveCV, nil
     -- 0.3 recipe source: the profession window stores the game's text for unlearned recipes, the Rare tab and RecipeWhere show it
     local unknown
@@ -7066,8 +7109,10 @@ do
     GetNumLootItems = function() return 1 end
     GetLootSlotLink = function() return "|cffffffff|Hitem:6291::::::::|h[Raw Brilliant Smallfish]|h|r" end
     ns.CollectLoot()
+    check(not CraftifyDB.collect.catch, "0.3: a player's fishing catches are not saved (nothing in game reads them)")
+    CraftifyDB.devCollect = true; ns.CollectLoot(); CraftifyDB.devCollect = nil
     local z = CraftifyDB.collect.catch and CraftifyDB.collect.catch[1411]
-    check(not ns.ITEMS[6291] or (z and z.n == 1 and z[6291] == 1), "0.3: a fishing catch counted per zone map")
+    check(not ns.ITEMS[6291] or (z and z.n == 1 and z[6291] == 1), "0.3: a fishing catch counted per zone map (developer switch)")
     GetNumLootItems, GetLootSlotLink, GetLootSourceInfo, IsFishingLoot, C_Map.GetBestMapForUnit = saveL[1], saveL[2], saveL[3], saveL[4], saveL[5]
     CraftifyDB.collect.loot, CraftifyDB.collect.catch, ns.FDROPS = nil, nil, {}
 end
@@ -7625,6 +7670,25 @@ do
     CraftifyCharDB.known = saveKnown
     O:Hide()
     ProfessionsFrame, UIParent.GetEffectiveScale = savePF, saveUS
+end
+-- /craftify perf: off by default; on, a handler over 30 ms is noted (by event name), the summary groups them, off clears
+do
+    local saveP, saveD, said = print, debugprofilestop, {}
+    local clock = 0
+    debugprofilestop = function() return clock end
+    print = function(s) said[#said + 1] = s end
+    ns.Try("core event", function() clock = clock + 50 end, nil, "AUCTION_HOUSE_SHOW")
+    check(CraftifyDB.perfLog == nil, "perf: off by default, nothing noted")
+    SlashCmdList.CRAFTIFY("perf")
+    ns.Try("core event", function() clock = clock + 50 end, nil, "AUCTION_HOUSE_SHOW")
+    ns.Try("core event", function() clock = clock + 80 end, nil, "AUCTION_HOUSE_SHOW")
+    ns.Try("replan", function() clock = clock + 10 end)
+    said = {}
+    SlashCmdList.CRAFTIFY("perf")
+    check(#CraftifyDB.perfLog == 2 and said[1] and said[1]:find("core event AUCTION_HOUSE_SHOW: 2 times, the slowest 80 ms", 1, true), "perf: slow handlers noted by event and summed up: " .. tostring(said[1]))
+    SlashCmdList.CRAFTIFY("perf off")
+    check(CraftifyDB.perf == nil and CraftifyDB.perfLog == nil, "perf off: stops and clears")
+    print, debugprofilestop = saveP, saveD
 end
 io.write("ALL PASSED" .. string.char(10))
 

@@ -98,6 +98,7 @@ The generated `Craftify/Data_*.lua` files are **not in this repository**. They a
 | `/craftify workshop` | Workshop window (optional, off by default) |
 | `/craftify pause` / `resume` | Stops or resumes every prompt, banner and arrow |
 | `/craftify fit` | Lists any text cut off in your language and font |
+| `/craftify perf` | Notes anything Craftify does that takes over 30 ms; type it again for the list, `/craftify perf off` to stop |
 | `/craftify about` | Version and copyright |
 
 Everything else is in the window: tabs, Settings (the gear), achievements (the medal) and the report.
