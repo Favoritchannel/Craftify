@@ -418,6 +418,16 @@ end
 -- the greens worth disenchanting FOR a material
 -- : each row with its chance, count and the price of one unit of that material through it
 function ns.DEMatSources(mat, price, vendorOnly)
+    -- the same price version: the same answer (every redraw of the Shopping tab asked for each auction row: ~2.5 MB a redraw)
+    local m = price and deMemo[price]
+    local key = "src" .. tostring(mat) .. (vendorOnly and "v" or "")
+    if m and m.v == ns.pricesVersion and m[key] then return m[key] end
+    local out = ns.DEMatSourcesFresh(mat, price, vendorOnly)
+    m = price and deMemo[price] -- (DERows set it up for this version)
+    if m and m.v == ns.pricesVersion then m[key] = out end
+    return out
+end
+function ns.DEMatSourcesFresh(mat, price, vendorOnly)
     local out = {}
     local it, p = ns.ITEMS[mat], price and price(mat)
     local unit = (p or (it and it[3]) or 0) * 0.9 -- one unit of the material at 90% of the market

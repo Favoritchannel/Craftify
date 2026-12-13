@@ -2,6 +2,13 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.2] — 2026-12-13
+
+### Performance
+- **Smoother profession overview and route updates.** Each route plan makes about a third less garbage for the game to clean up, and the overview of all professions (the profession book) costs every recipe once instead of once per pass of the planner.
+- **Enchanting's Shopping tab no longer recounts every disenchanting source on each redraw**; it reuses them until prices change.
+- **Lighter login.** The achievements window builds its badges the first time you open it, not at every login.
+
 ## [2.2.1] — 2026-12-13
 
 ### Performance

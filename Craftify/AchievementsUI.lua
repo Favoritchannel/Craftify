@@ -32,6 +32,8 @@ A.count = fs(A, "GameFontHighlightSmall", 160); A.count:SetPoint("TOPRIGHT", -46
 local x = ns.CloseButton(A, 24, 22); x:SetPoint("TOPRIGHT", -12, -12); x:SetScript("OnClick", function() A:Hide() end)
 
 A.tiles = {}
+local function buildTiles() -- on the first open, not at login (~14 frames and textures a badge)
+if A.tiles[1] then return end
 for i, d in ipairs(ns.ACH) do
     local t = CreateFrame("Frame", nil, A); t:SetSize(TILE_W, TILE_H); t:EnableMouse(true)
     t:SetPoint("TOPLEFT", 16 + ((i - 1) % COLS) * (TILE_W + GAP), -48 - math.floor((i - 1) / COLS) * (TILE_H + GAP))
@@ -61,6 +63,7 @@ for i, d in ipairs(ns.ACH) do
     t:SetScript("OnLeave", function() GameTooltip:Hide() end)
     A.tiles[i] = t
 end
+end
 
 -- footer: where Share posts (a click only); the whisper name box shows for Whisper
 local foot = fs(A, "GameFontNormalSmall", 70); foot:SetPoint("BOTTOMLEFT", 16, 16)
@@ -83,6 +86,7 @@ A.whisper:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 
 function ns.AchRender()
     if not CraftifyDB then return end
+    buildTiles()
     local th, got, g, n = ns.Theme(), CraftifyDB.ach or {}, ns.AchAggregate(), 0
     A.title:SetText(ns.Tr("Achievements"))
     for i, d in ipairs(ns.ACH) do

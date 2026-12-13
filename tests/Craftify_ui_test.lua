@@ -165,6 +165,7 @@ do -- no stray globals: a leaked name (or a Blizzard one overwritten) taints who
     check(#bad == 0, "load + login leave no stray globals (" .. table.concat(bad, ", ") .. ")")
 end
 check(ns.Guide.pending and CraftifyDB.welcomed, "fresh install: the first-login guide is queued")
+check(#CraftifyAchievements.tiles == 0, "login builds no badge tiles: the achievements window makes them on its first open")
 ns.Guide.pending = nil -- parked: the flow below runs as before; the guide is tested at the end (99.)
 
 -- 1. no profession yet: the panel alone shows the picker
@@ -6852,6 +6853,11 @@ do
     ns.PricesChanged()
     local r3 = ns.DERows(band, live)
     check(r1 == r2 and r3 ~= r1 and #r3 == #r1, "disenchant rows: memo per price version")
+    local m1, m2 = ns.DEMatSources(10938, live), ns.DEMatSources(10938, live)
+    ns.PricesChanged()
+    local m3 = ns.DEMatSources(10938, live)
+    check(m1 == m2 and m3 ~= m1 and #m3 == #m1 and ns.DEMatSources(10938, nil) ~= ns.DEMatSources(10938, nil),
+        "disenchant sources of a material: memo per price version (the Shopping tab asked on every redraw)")
     -- Auctionator's own database update pulls prices in without a /reload, once per burst
     local dbcb, pulls, savePull = nil, 0, ns.PullAuctionator
     Auctionator.API.v1.RegisterForDBUpdate = function(who, cb) if who == "Craftify" then dbcb = cb end end

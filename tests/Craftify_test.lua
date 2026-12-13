@@ -91,6 +91,17 @@ do
     end
     check(#bad == 0, "short learn steps the previous recipe covers are extended instead (" .. table.concat(bad, " ") .. ")")
 end
+-- the DP picker reuses its cost tables (one new table per skill point was ~0.7 MB of garbage per Tailoring plan)
+do
+    local ctx = ns.Memo(ns.MakeCtx({ faction = "H", now = 0 }))
+    ns.LevelPlan(197, 1, 300, ctx)
+    collectgarbage("collect"); collectgarbage("stop")
+    local k0 = collectgarbage("count")
+    ns.LevelPlan(197, 1, 300, ns.Memo(ns.MakeCtx({ faction = "H", now = 0 })))
+    local kb = collectgarbage("count") - k0
+    collectgarbage("restart")
+    check(kb < 1800, string.format("a Tailoring 1-300 plan makes %d KB of garbage (was ~2100)", kb))
+end
 -- 4. cost table and shopping for tailoring
 local rows = ns.CostTable(197, fresh)
 check(#rows == #ns.RANGES and rows[4].from == 1 and rows[4].to == 300, "cost table has every range")

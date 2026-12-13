@@ -2971,7 +2971,7 @@ local function costItems()
         local tier = legacyCache[i] or { from = rg[1], to = rg[2] }
         legacyCache[i] = tier
         if P.legacyOpen[rg[2]] and not tier.rows then
-            ctx = ctx or ns.Ctx(true)
+            ctx = ctx or ns.Memo(ns.Ctx(true))
             local rows = {}
             for _, line in ipairs(ns.LINES) do
                 if line ~= 185 and line ~= 129 then
@@ -3018,7 +3018,7 @@ local function overviewItems()
     key = key .. fishSkill .. pkey
     if not overviewCache or overviewCache.key ~= key or overviewCache.pending then
         local mine, others = {}, {}
-        local ctx, fresh = ns.Ctx(), ns.Ctx(true)
+        local ctx, fresh = ns.Memo(ns.Ctx()), ns.Memo(ns.Ctx(true)) -- memo: one recipe costed once per call, not once per pass of the planner
         -- only the profession whose skill moved is planned again (sim QA: every skill-up re-planned all eight)
         local rowOf = overviewCache and overviewCache.pkey == pkey and overviewCache.rowOf or {}
         -- one new plan per call (each takes ~60 ms): the first open planned all nine at once and froze the game for a

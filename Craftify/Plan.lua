@@ -337,7 +337,8 @@ end
 -- a tie between two recipes (rule 8): the one already on your route, then the lower spell ID
 -- K3: scores compare by bucket (copper per point, 1/100 c wide); -inf (a committed point) stays -inf
 ns.SCORE_Q = 0.01
-function ns.Bucket(x) if x == -math.huge or x == math.huge then return x end return math.floor(x / ns.SCORE_Q) end
+local HUGE, floor = math.huge, math.floor
+function ns.Bucket(x) if x == -HUGE or x == HUGE then return x end return floor(x / ns.SCORE_Q) end
 function ns.TieWins(a, b, prefer)
     local pa, pb = prefer and prefer[a] or false, prefer and prefer[b] or false
     if pa ~= pb then return pa end
@@ -744,11 +745,14 @@ local function planOne(line, from, to, ctx, how) -- how = "walk" / "dp" (ns.Leve
             end
             return t
         end
-        local best, back = {}, {}
+        -- back[c][s]: the recipe before c at point s; two cost tables swap (one new table per point was ~1.5 MB per pass)
+        local best, back, gap, spare = {}, {}, {}, {}
         for s = from, to - 1 do
             local pv, pc -- the cheapest recipe so far (bucket, then the lower spell)
-            for _, c in ipairs(order) do local v = best[c]; if v and (not pv or Bk(v) < Bk(pv)) then pv, pc = v, c end end
-            local nb, bk, any = {}, {}, false
+            local pb -- pv's bucket
+            for _, c in ipairs(order) do local v = best[c]; if v then local b = Bk(v); if not pv or b < pb then pv, pc, pb = v, c, b end end end
+            local nb, any = spare, false
+            for k in pairs(nb) do nb[k] = nil end
             local forced = commitAt and commitAt[s]
             for _, c in ipairs(order) do
                 local r = c.r
@@ -763,19 +767,20 @@ local function planOne(line, from, to, ctx, how) -- how = "walk" / "dp" (ns.Leve
                         if hold and c.spell == hold.spell and s < hold.to then cost = cost * HOLD end
                         if forced and forced ~= c.spell then cost = cost + 1e12 end -- a committed point keeps its recipe
                         local stay, enter = best[c], (pv or 0) + sw(c, s) + (pv and SWC or 0)
-                        if stay and Bk(stay) <= Bk(enter) then nb[c], bk[c] = stay + cost, c
-                        else nb[c], bk[c] = enter + cost, pc end
+                        local bc = back[c]; if not bc then bc = {}; back[c] = bc end
+                        if stay and Bk(stay) <= Bk(enter) then nb[c], bc[s] = stay + cost, c
+                        else nb[c], bc[s] = enter + cost, pc end
                         any = true
                     end
                 end
             end
-            if any then best, back[s] = nb, bk else back[s] = false end -- a gap: the costs carry over
+            if any then best, spare = nb, best else gap[s] = true end -- a gap: the costs carry over
         end
         local c
         for _, o in ipairs(order) do local v = best[o]; if v and (not c or Bk(v) < Bk(best[c])) then c = o end end
         local path = {}
         for s = to - 1, from, -1 do
-            if back[s] and c then path[s] = c; c = back[s][c] end
+            if not gap[s] and c then path[s] = c; c = back[c][s] end
         end
         return path
     end
