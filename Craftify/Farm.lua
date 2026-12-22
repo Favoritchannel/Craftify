@@ -18,8 +18,8 @@ end
 local zoneCont
 function ns.FarmMe()
     if not zoneCont then zoneCont = {}; for _, z in pairs(ns.FISH_ZONES or {}) do zoneCont[z[1]] = z[3] end end
-    return { level = safe(UnitLevel, "player") or 1, side = ns.Faction(), zone = safe(GetRealZoneText) or "",
-             map = C_Map and safe(C_Map.GetBestMapForUnit, "player") or nil, -- zone names are localized, map ids aren't (QA)
+    return { level = safe(UnitLevel, "player") or 1, side = ns.Faction(), zone = ns.HereZone(),
+             map = C_Map and safe(C_Map.GetBestMapForUnit, "player") or nil, -- zone names are localized, map ids aren't
              cont = ns.FishContinent and ns.FishContinent() or nil,
              skinning = ns.Skill(SKINNING), mining = ns.Skill(MINING), herb = ns.Skill(HERB) } -- Core.lua
 end
@@ -60,7 +60,7 @@ function ns.FarmSources(id, me)
             local g = groups[1]
             for _, x in ipairs(groups) do if me.map and x.map == me.map then g = x end end
             out[k].spot = g
-            -- the "near you" bonus by the client's zone, not the data's guess (QA: Felwood mobs counted as Darkshore)
+            -- the "near you" bonus by the client's zone, not the data's guess (Felwood mobs must not count as Darkshore)
             if me.map and out[k].near ~= 1.25 then
                 local nearNow = g.map == me.map and 1.6 or 1
                 out[k].score, out[k].near = out[k].score / out[k].near * nearNow, nearNow
@@ -151,7 +151,7 @@ local function plateIcon(unit)
 end
 local ev = CreateFrame("Frame")
 pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_ADDED"); pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_REMOVED")
-ev:SetScript("OnEvent", function(...) ns.Try("farm event", ns.FarmOnEvent, ...) end) -- errors logged (review #11)
+ev:SetScript("OnEvent", function(...) ns.Try("farm event", ns.FarmOnEvent, ...) end) -- errors logged
 ns.FarmOnEvent = (function(_, e, unit)
     if e == "NAME_PLATE_UNIT_ADDED" then pcall(plateIcon, unit)
     else

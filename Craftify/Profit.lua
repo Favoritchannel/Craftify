@@ -33,7 +33,7 @@ local function salePrice(id)
     if it and it[3] > 0 then return it[3], false, "snapshot" end
 end
 
--- your share of the daily sales: the economist's middle share; our data has no listed stock to pick 25% or 5% (QA)
+-- your share of the daily sales: a middle share; our data has no listed stock to pick 25% or 5%
 local SHARE = 0.10
 -- one craft sold at the auction: the listing minus the undercut, the 5% cut, and a 24 h deposit lost about once per sale
 local function ahNet(id, price, yield)
@@ -43,7 +43,7 @@ end
 -- every profit idea for a profession line: { spell, id, yield, cost, mode "ah"/"vendor", each (net per craft),
 -- perHour, perDay, sells (a day, upper bound), fresh, risk "safe"/"normal"/"risky", learn (fee or nil), payback,
 -- levels (gives skill now), matsOld (a material priced from the snapshot) }
-local cache -- the tab re-renders on every scroll: build once per profession, skill, prices and known recipes (QA)
+local cache -- the tab re-renders on every scroll: build once per profession, skill, prices and known recipes
 function ns.ProfitIdeas(line, skill, ctx)
     local nKnown = 0
     for _ in pairs(CraftifyCharDB.known or {}) do nKnown = nKnown + 1 end
@@ -108,7 +108,7 @@ function ns.ProfitIdeasNow(line, skill, ctx)
                         best.payback = fee and fee > 1 and math.ceil(fee / math.max(1, best.each)) or nil
                         best.levels = ns.Chance(r, skill) > 0
                         best.make = best.mode == "ah" and math.min(40, (best.perDay or 1) * 2) or 20
-                        best.batch = best.each * best.make -- what the suggested run earns: the auction only sells so many a day (QA)
+                        best.batch = best.each * best.make -- what the suggested run earns: the auction only sells so many a day
                         -- sustainable income: at the auction your share of
                         -- the daily demand per day; a vendor buys without limit, so per hour stays honest there
                         best.daily = best.mode == "ah" and best.each * (best.perDay or 1) / yield or nil
@@ -305,7 +305,7 @@ end
 
 -- ---------- the mastered mini-quest: the best arbitrage as steps (Cooldowns.lua MasteredRows / MasteredTrackerLines) ----------
 local EARN_MIN_HOUR = 20000 -- 2g an hour: below it, not worth a quest
-ns.EARN_AH_TEST, ns.EARN_VENDOR_GOAL = 100, 160000 -- the player's test plan: 100 of each auction food; ~16g from the vendor batch
+ns.EARN_AH_TEST, ns.EARN_VENDOR_GOAL = 100, 160000 -- a test batch: 100 of each auction food; ~16g from the vendor batch
 local function place(npc)
     local p = npc and ns.NPC_PLACES and ns.NPC_PLACES[npc]
     if p and p[3] then return { name = p[1], zone = p[2], x = p[3], y = p[4] } end
@@ -333,7 +333,7 @@ local function demand(id) -- your share of a day's sales: measured once you sold
     if st and st.enough then return math.max(1, math.floor(st.perDay + 0.5)), true end
     return it and it[4] and math.max(1, math.floor(it[4] * SHARE + 0.5)) or nil
 end
--- the player's own tasks. CraftifyCharDB.tasks =
+-- your own tasks. CraftifyCharDB.tasks =
 -- { { spell, line, mode "ah"/"vendor"/"make", crafts, t, plan, since, done, removed, src } }; removed and finished ones
 -- stay as the audit's history (src "earn" = an earn-route pick that was replaced)
 local function tasks(line)
@@ -529,7 +529,7 @@ end
 -- the plan / fact row of a task or an earn pick: one line, the details in its tooltip
 local function auditRow(rec, e)
     local pl, f = rec.plan or {}, ns.TaskFact(rec)
-    -- saved with the record: tools/session_report.lua prints plan vs fact from the SavedVariables
+    -- saved with the record, so plan vs fact can be read from the SavedVariables
     rec.fact = { t = time(), from = f.from, crafts = f.crafts, out = f.out, soldN = f.soldN, soldC = f.soldC, cost = f.cost, net = f.net,
         depLost = f.depLost, unsold = f.unsold, active = f.active, firstPost = f.firstPost, lastSale = f.lastSale }
     local r = ns.RECIPES[rec.spell]
@@ -791,7 +791,7 @@ function ns.TaskMenu(owner, p)
 end
 -- the profession window: "add to my tasks" on a recipe's right-click. Learned recipes: Blizzard's favourite menu, extended
 -- through Menu.ModifyMenu (its addon hook). Unlearned ones get no menu there, so a right-click on one opens ours. Nothing is
--- registered or replaced on Blizzard's rows (taint, roadmap 4.2); out of combat only.
+-- registered or replaced on Blizzard's rows (taint); out of combat only.
 local PROF_MENU = "MENU_PROFESSIONS_RECIPE_LIST_FAVORITE" -- Blizzard_ProfessionsRecipeList.lua, Forever source 1.60.1
 local function rowRecipe(fr)
     for _ = 1, 3 do

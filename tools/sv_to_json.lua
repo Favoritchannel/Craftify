@@ -1,4 +1,4 @@
--- Reads Craftify's collected data out of the game's SavedVariables file (read-only) and writes it as JSON for build_db.py.
+-- Reads Craftify's collected data out of the game's SavedVariables file (read-only) and writes it as JSON.
 -- usage: lua5.1 tools/sv_to_json.lua <SavedVariables\Craftify.lua> <out.json>
 local src, out = arg[1], arg[2]
 local env = {}

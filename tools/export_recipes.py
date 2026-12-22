@@ -1,4 +1,4 @@
-"""Writes the RECIPES table of CraftPath's Data_Recipes.lua from our own database (db/craftpath.sqlite, build_db.py).
+"""Writes the RECIPES table of CraftPath's Data_Recipes.lua from our own database (db/craftpath.sqlite).
 The rest of Data_Recipes.lua (vendor goods, NPC places) is kept as it is for now.
 
 usage: python -I export_recipes.py [db] [Data_Recipes.lua]

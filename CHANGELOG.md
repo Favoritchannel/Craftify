@@ -2,6 +2,34 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.4] — 2026-12-21
+
+### Added
+- **A reminder when your prices are old.** When the prices behind your route were checked more than a day ago, the Quest and Leveling pages say so on top: open the Auction House, press Check prices (or run Auctionator's Scan), and Craftify recalculates the route.
+- **Back after a break? A cheaper route is offered.** You bought materials for a route, came back some hours or days later and checked prices again: Craftify now offers any route that saves more than switching costs, with [Show changes] and [Keep my plan]. Before, a route you had bought for was only questioned when a material doubled in price or another route cost half as much. Nothing changes without your click, and what you already hold counts against the switch.
+
+### Changed
+- **Each character keeps its own route mode.** The mode Craftify picks from a character's gold no longer switches your other characters. A mode you pick in Settings still applies to all of them.
+- **Vendor and trainer prices follow each NPC's own discount** instead of the last one you visited.
+- **Patterns are never "sold by any trade supplies vendor".** A pattern names its real seller or goes to the auction.
+- **Tailoring 280–300 no longer leans on Mooncloth Robe.** On Forever its pattern is a Dire Maul drop, not a vendor pattern. With an auction scan the route takes the cheapest pattern on sale (Wizardweave and Runecloth pieces in today's prices). Without auction prices the page says no recipe covers 280–300 and points you to Rare recipes.
+
+### Fixed
+- **Learn skills corrected for about 60 recipes.** Leatherworking: Thick Leather and Cured Thick Hide are taught at 175 (the route said 155), Rugged Leather, Cured Rugged Hide and Rugged Armor Kit at 225 (was 205), Dusky Bracers at 160. Also Heavy Copper Broadsword, Big Bronze Knife, Bronze Warhammer, Linen Belt, Nightscape Pants, the camp stations (their blueprints need 125, 140, 200 or 300) and the First Aid poultices, tourniquets and potions.
+- **First Aid recipes have a source.** Minor and Lesser Healing Potion, Simple Poultice and the First Aid Kit are taught by First Aid trainers. Clever, Superior and Powerful Poultice, Leather and Surgical Tourniquet, Potent Anti-Venom and the Greater, Superior and Major Healing Potions are learned from their Manuals, bought at the auction.
+- **A tool for an in-between item is on the shopping list.** A Copper Modulator needs a Blacksmith Hammer; when no step of the route asked for the hammer, it was missing from the list.
+- **Trainers you are sent to really teach it.** A trainer whose list you saw without the recipe is skipped. A list seen on another character only moves that trainer down the order.
+- **Seen every trainer of your side without a recipe?** The route stops planning on it, or takes its recipe item from the auction where one exists.
+- **Recipes no trainer teaches on Forever are learned from their recipe item:** Troll's Blood Elixir, Barbecued Buzzard Wing, Thorium Grenade, Thorium Widget, Truesilver Transformer, Goblin Mining Helmet and Goblin Rocket Boots. Goldthorn Tea is learned at 215.
+- **Alliance characters get Alliance trainers** when the data knew only Horde ones for a recipe.
+- **Higher Cooking and First Aid recipes have a trainer again.**
+- **No trainers or vendors in the other side's zones.** A neutral NPC standing in an enemy zone is not offered, and a recipe only the other side sells has no vendor price.
+- **Mining between smelts:** no empty stage; the page says how far to mine ore veins. At a rank cap it shows the next rank and the level it needs.
+- **A third primary profession:** the page says both slots are taken instead of showing a route you cannot start.
+- **Every quest row's click does what its tooltip says.** A learn row with no known trainer tells you what to do, an any-vendor row opens Shopping, and writ rows name the map pin, the auction search or the price in chat.
+- **Fishing trainers, the "here" hint and vendor stops work on non-English clients**, with your capital listed before far zones.
+- **Cooldown reminders stop for a profession you dropped** and for characters gone 90 days.
+
 ## [2.2.3] — 2026-12-13
 
 ### Performance
@@ -173,7 +201,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 - **Best of two planners.** Each plan is worked out twice, by the step-by-step picker and by a whole-range optimiser, on the same prices. The optimiser's plan is used only when it is at least 2% cheaper by the plan's own measure, and never inside a stage you have already started. In the simulation (Horde, two seeds) this made Alchemy, Enchanting and Cooking 15-31% cheaper from a cold start, and Engineering 32% cheaper with a price scan (but 16 minutes longer). No route jumps were added.
-- **Honest comparison.** In the same simulation, with steady prices, Blacksmithing and Tailoring cost 23-90% less gold than a good guide player at no more time. The other six professions are close to a good guide player, so no "10% cheaper everywhere" claim is made. The route never jumped in any of the eight professions.
+- **Honest comparison.** In the same simulation, with steady prices, Blacksmithing and Tailoring cost 23-90% less gold than a careful player following a fixed recipe list, at no more time. The other six professions are close to that player, so no "10% cheaper everywhere" claim is made. The route never jumped in any of the eight professions.
 - **Clean-room data.** Every data file is rebuilt from the game itself, the VMaNGOS world database (GPL-2.0) and LibCrafts-1.0 (MIT). Map positions ship as world coordinates and the game client turns them into map coordinates. No other add-on's or site's data is used.
 - Before your first price check, prices are estimated at 4× the vendor price (never for soulbound or quest items).
 - The cost comparison is against Craftify's own plain plan (newest trainer recipe, everything bought). Penny Pincher counts savings against it.
@@ -182,7 +210,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Fixed
 - No "add-on blocked" messages: the profession window is never opened from a timer, and hidden (secret) game values are never compared or stored.
 - The quest no longer tells you to sell what the route or the current stage still buys. In Leatherworking, Light Leather was bought and then listed to sell, over and over; the simulated run dropped from 117 to 77 minutes.
-- Many planner fixes from QA (sub-recipes in steps, Create All counts bags only, the stage summary uses the ledger).
+- Many planner fixes (sub-recipes in steps, Create All counts bags only, the stage summary uses the ledger).
 
 ### Licence
 - The code is MIT. The release package also contains data generated from VMaNGOS, so the package as a whole is GPL-2.0 (LICENSE; the MIT text is LICENSE-MIT.txt). See NOTICE.
@@ -228,7 +256,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - **One rank chapter per quest stage.** Shopping never spans two chapters.
 - **Disenchanting in the Enchanting route**, with buy plans from real auction lots.
 - **Labelled map, minimap and arrow pins.** They now say "Blacksmithing: learn the Apprentice rank" and "Blacksmithing trainer".
-- **Beginner glossary card**, a guide comparison, and RU/UA translations for the reputation hints.
+- **Beginner glossary card**, a cost comparison, and RU/UA translations for the reputation hints.
 - **Arcane** is the default theme.
 
 ### Changed

@@ -52,7 +52,7 @@ end
 ns.AnnounceFlush = flush -- the offline test
 
 function ns.Announce(text)
-    if not text or #channels() == 0 or (ns.Paused and ns.Paused()) then return end -- U6: paused = no announcements
+    if not text or #channels() == 0 or (ns.Paused and ns.Paused()) then return end -- paused = no announcements
     queue[#queue + 1] = text
     if not waiting then waiting = true; C_Timer.After(1, flush) end -- a burst (rank + milestone) becomes one message
 end

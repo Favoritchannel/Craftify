@@ -22,7 +22,7 @@ for i = 1, 19 do ns.ChanceLearn(r, 55, 56) end
 check(math.abs(ns.Chance(r, 55) - half) < 1e-9, "chance learning: under 20 crafts in a band the prior stands")
 for i = 1, 11 do ns.ChanceLearn(r, 55, 56) end
 ns.ChanceLearn(r, 10, 11); ns.ChanceLearn(r, 70, 70); ns.ChanceLearn(r, 55, 1) -- orange, grey, a reset: not counted
--- route v2 K7 (chanceV): the planner keeps the frozen factors until a breakpoint merges what was learned
+-- chanceV: the planner keeps the frozen factors until a breakpoint merges what was learned
 check(math.abs(ns.Chance(r, 55) - half) < 1e-9, "chance learning waits for the next breakpoint (frozen factors)")
 ns.ChanceMerge()
 check(CraftifyDB.chanceFrozen and CraftifyDB.chanceFrozen[197], "the merged factors are saved (a /reload reads the same ones)")
@@ -156,7 +156,24 @@ do
     assert(#none == 0, "nothing to buy when the bags have it all"); print("ok  bags full: no vendor trip")
     print("ALL PASSED")
 end
--- 7. regressions from the data/math tester
+-- an in-between item's tool is bought even when no route step needs one (Copper Modulator's hammer)
+do
+    local c = ns.MakeCtx({ faction = "H", now = 0 })
+    local found
+    for spell, r in pairs(ns.RECIPES) do
+        local _, parts = ns.RecipeCost(r, c)
+        for _, p in ipairs(not found and parts or {}) do
+            local tool = p.source == "craft" and ns.ToolItems(p.sub)[1]
+            if tool and c.buy(tool) then found = { spell = spell, tool = tool } end
+        end
+    end
+    assert(found, "a recipe with a tool-made in-between item exists")
+    local has = false
+    for _, it in ipairs(ns.Shopping({ { spell = found.spell, from = 1, to = 2, crafts = 1, learn = 0 } }, c)) do has = has or it.id == found.tool end
+    assert(has, "the in-between item's tool is on the shopping list (recipe " .. found.spell .. ", tool " .. found.tool .. ")")
+    print("ok  in-between crafts: their tool is on the shopping list")
+end
+-- 7. data and math regressions
 do
     local c = ns.MakeCtx({ faction = "H", now = 0 })
     local st = ns.LevelPlan(164, 1, 300, c)
@@ -217,7 +234,7 @@ do
     io.write("ok  Auctionator asked once per item (" .. calls .. " calls)\n")
     io.write("ALL PASSED\n")
 end
--- 9. stability rule 8: deterministic order (spells by ID, ties -> the route's recipe, then the lower ID); same inputs, same plan
+-- 9. deterministic order (spells by ID, ties -> the route's recipe, then the lower ID); same inputs, same plan
 do
     local l = ns.LineSpells(197)
     for i = 2, #l do assert(l[i - 1] < l[i], "line spells sorted by ID") end
@@ -229,7 +246,7 @@ do
     io.write("ok  deterministic order: sorted spells, tie order, same plan twice\n")
     io.write("ALL PASSED\n")
 end
--- 10. QA #1: a step with in-between crafts (powder for the bombs) keeps its subs; a skill-up inside the commitment
+-- 10. a step with in-between crafts (powder for the bombs) keeps its subs; a skill-up inside the commitment
 -- recounts it with them (3946 x13 -> x29 -> x12 oscillation), and RouteCost counts them the same way
 do
     local c = ns.MakeCtx({ faction = "H", now = 0 })
@@ -255,7 +272,7 @@ do
     io.write("ok  in-between crafts kept on steps: TrimSteps +1 = fresh plan, no doubling (" .. tested .. " cases; RouteCost " .. rc .. " vs plan " .. pc .. ")\n")
     io.write("ALL PASSED\n")
 end
--- 11. route v2 K1 / test 13.4.13: ROUTE_MODES are copper per MINUTE; seconds go through ns.TravelCopper (/ 60). A capital trip
+-- 11. ROUTE_MODES are copper per MINUTE; seconds go through ns.TravelCopper (/ 60). A capital trip
 -- (240 s) is TRIP_COPPER, a far one (600 s) TRIP_FAR, a craft (2.4 s) EFFORT, in every mode; a fare adds as is
 do
     for _, mode in ipairs({ "budget", "balanced", "fast" }) do
@@ -270,7 +287,7 @@ do
     io.write("ok  TravelCopper: seconds x TIME_VALUE / 60; 240 s = TRIP_COPPER, 600 s = TRIP_FAR, 2.4 s = EFFORT in budget/balanced/fast\n")
     io.write("ALL PASSED\n")
 end
--- 12. route v2 6.1 ResaleNet (C4) and O1's OVER_MAX: small lots go to the vendor; a real lot nets the cut, the deposit and a
+-- 12. ResaleNet and the over-step's OVER_MAX: small lots go to the vendor; a real lot nets the cut, the deposit and a
 -- minute of your time, never under the vendor; OVER_MAX = max(3, 25% of the step's crafts)
 do
     ns.ApplyRouteMode("balanced")
@@ -285,9 +302,14 @@ do
     do
         local edge = ns.CORE_EDGE
         for _, line in ipairs(ns.LINES) do
-            local steps, tot = ns.LevelPlan(line, 1, 300, ns.MakeCtx({ faction = "H", now = 0 }))
+            local ctx0 = ns.MakeCtx({ faction = "H", now = 0 })
+            local steps, tot = ns.LevelPlan(line, 1, 300, ctx0)
             local base, n, on = ns.CoreAt(line, "H"), 0, 0
-            for _, st in ipairs(steps) do for s = st.from, st.to - 1 do n = n + 1; if base[s] == st.spell then on = on + 1 end end end
+            -- Mooncloth Robe's pattern is a drop (Dire Maul): with no auction price it can't be followed. Only that one.
+            assert(line ~= 197 or ns.LearnCost(22902, ns.RECIPES[22902], ctx0) == nil, "Mooncloth Robe has no price at reference prices")
+            for _, st in ipairs(steps) do for s = st.from, st.to - 1 do
+                if base[s] ~= 22902 then n = n + 1; if base[s] == st.spell then on = on + 1 end end
+            end end
             ns.CORE_EDGE = 1
             local _, free = ns.LevelPlan(line, 1, 300, ns.MakeCtx({ faction = "H", now = 0 }))
             ns.CORE_EDGE = edge

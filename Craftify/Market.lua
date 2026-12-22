@@ -89,7 +89,7 @@ ns.marketLastAsk = 0 -- one ask every 2 seconds at most (the offline test resets
 function ns.MarketAsk(item)
     if not enabled() or time() - ns.marketLastAsk < 2 then return false end
     ns.marketLastAsk = time()
-    if not (asked[item] and time() - asked[item] < 30 and ns.marketOffers[item]) then -- a repeat keeps the answers (QA)
+    if not (asked[item] and time() - asked[item] < 30 and ns.marketOffers[item]) then -- a repeat keeps the answers
         ns.marketOffers = { [item] = {} } -- only the item you look at now: the list can't grow forever
     end
     asked[item] = time()
@@ -130,7 +130,7 @@ local function onMessage(text, sender, dist)
         local item, own, labor, skill = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
         if not (item and own and labor) or e ~= realm() or f ~= ns.Faction() then return end
         if own < 0 or own > 1e9 or labor < 0 or labor > 1e9 then return end
-        -- only answers to what YOU asked in the last minute, sent to you by whisper: no fake offers pushed to everyone (review)
+        -- only answers to what YOU asked in the last minute, sent to you by whisper: no fake offers pushed to everyone
         if dist ~= nil and dist ~= "WHISPER" then return end
         if not asked[item] or time() - asked[item] > 60 then return end
         local list = ns.marketOffers[item] or {}
@@ -146,7 +146,7 @@ ns.MarketOnMessage = onMessage
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN"); ev:RegisterEvent("CHAT_MSG_ADDON")
-ev:SetScript("OnEvent", function(...) ns.Try("market event", ns.MarketOnEvent, ...) end) -- errors logged (review #11)
+ev:SetScript("OnEvent", function(...) ns.Try("market event", ns.MarketOnEvent, ...) end) -- errors logged
 ns.MarketOnEvent = (function(_, e, prefix, text, dist, sender)
     if e == "PLAYER_LOGIN" then
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
@@ -203,14 +203,14 @@ if hint and hint.SetText then hint:SetText(ns.Tr("Item to order: 3+ letters")) e
 M.search:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 M.search:HookScript("OnTextChanged", function(self)
     local q = self:GetText()
-    if type(q) == "string" and q == "" then M.picked = nil end -- an empty box: back to "how it works" (QA)
+    if type(q) == "string" and q == "" then M.picked = nil end -- an empty box: back to "how it works"
     ns.MarketRender()
 end)
 M.rows, M.offers = {}, {}
 M.foot = text(M); M.foot:SetPoint("BOTTOMLEFT", 18, 14); M.foot:SetWidth(344); M.foot:SetWordWrap(true)
 M.foot:SetText("Only players with Craftify on your realm and side. The deal is yours: trade window or mail; the addon never sells or pays.")
 M.offerHead = text(M, "GameFontNormal"); M.offerHead:SetPoint("TOPLEFT", 18, -270)
--- how it works, while nothing is searched (the beginner QA: an empty window said nothing)
+-- how it works, while nothing is searched (an empty window would say nothing)
 M.help = text(M); M.help:SetPoint("TOPLEFT", 18, -110); M.help:SetWidth(344); M.help:SetWordWrap(true); M.help:SetSpacing(4)
 M.help:SetText("How it works:\n1. Turn it on. Craftify players on your realm and side then see which crafts you can make, and you see theirs.\n2. Type the item you want made and click it. Craftify asks who online makes it.\n3. Click a crafter: a ready whisper opens in your chat line, you press Enter yourself. Trade window or mail: the deal is between you two.")
 
@@ -228,7 +228,7 @@ end
 local function money(c) local ok, s = pcall(GetCoinTextureString, c or 0, 12); return ok and s or (ns.Money and ns.Money(c) or tostring(c)) end
 ns.MoneyText = money
 
-local function row(list, i, parent, y, two) -- two: the name on top, the prices under it (QA: they overlapped)
+local function row(list, i, parent, y, two) -- two: the name on top, the prices under it (side by side they overlap)
     local b = list[i]
     if not b then
         b = CreateFrame("Button", nil, parent); b:SetSize(344, two and 36 or 20)
@@ -277,7 +277,7 @@ function ns.MarketRender()
     local k = 0
     for _, o in pairs(item and ns.marketOffers[item] or {}) do
         k = k + 1
-        if k > 5 then break end -- the footer stays clear (QA)
+        if k > 5 then break end -- the footer stays clear
         local b = row(M.offers, k, M, -292 - (k - 1) * 38, true)
         b.t:SetText(string.format("%s  |cffa8977a" .. ns.Tr("skill %d") .. "|r", o.name, o.skill))
         b.r:SetText(string.format(ns.Tr("%s with theirs · %s for the work"), money(o.own), money(o.labor)))

@@ -34,7 +34,7 @@ function ns.CraftStageRow(line)
     if to > (row.to or 0) then row.to = to end
     return row, ct
 end
--- route v2 step 27: this session (the login or /reload): each profession's crafting time, crafts, points (from crafts) and
+-- this session (the login or /reload): each profession's crafting time, crafts, points (from crafts) and
 -- money as they were at PLAYER_LOGIN; a profession first seen later starts from zero. Played time = GetTime since then
 local session = { base = {} }
 local function sessionNow(line)

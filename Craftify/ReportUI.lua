@@ -99,7 +99,7 @@ function ns.ReportRender()
     local spent, sold, net = ns.LedgerOf(j)
     local sk = ns.Skill(line)
     local points = j and math.max(0, sk - (j.from or sk)) or (ct and ct.ups or 0)
-    -- route v2 step 27: this session (since the login or /reload); rates only from 3 points on, so early numbers don't swing
+    -- this session (since the login or /reload); rates only from 3 points on, so early numbers don't swing
     local s = ns.SessionOf and ns.SessionOf(line)
     if s then
         local rate, none = s.ups >= 3, ns.Tr("— (from 3 points)")

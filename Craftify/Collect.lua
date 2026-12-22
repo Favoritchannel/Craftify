@@ -4,7 +4,7 @@
 --   profession window: every recipe of that profession, learned or not: output, reagents, grey skill, colour at your skill
 --   trainer window:    every service with its skill requirement, cost and rank; the trainer and where it stands
 --   merchant window:   every item with its price and stock; the vendor and where it stands
--- Saved in CraftifyDB.collect (SavedVariables); tools/sv_to_json.lua + build_db.py read it out of the game folder.
+-- Saved in CraftifyDB.collect (SavedVariables); tools/sv_to_json.lua reads it out of the game folder.
 -- The full collection is a developer switch (/craftify dev collect on): players keep only what Craftify reads back
 -- (trainer and vendor spots, limited stock, your loot, writs, the game's text for recipes our data has no source for);
 -- everything else comes from the shipped Data_*.lua tables. A big saved file slows every login, /reload and logout.
@@ -71,7 +71,7 @@ local function here()
 end
 
 -- shipped VMaNGOS positions are world yards (rows marked w = continent 0/1); the client turns them into the zone map's
--- percent (roadmap 0.2 B: no zone-bounds table ships). Without map data the spot is the zone's middle (approx) until
+-- percent (no zone-bounds table ships). Without map data the spot is the zone's middle (approx) until
 -- the next pass (login, a trainer/vendor window). The world point is kept in row.wx/wy, so a pass can always redo it.
 local PLACE_XY = { TRAINERS = 4, NPC_PLACES = 3, FISH_PLACES = 4, DOORS = 2 } -- index of x; zone is the field before it
 function ns.WorldPlaces()
@@ -100,7 +100,7 @@ function ns.WorldPlaces()
     end
 end
 
--- uiMap bounds of every zone, from the client (for tools/make_cleanroom.py: zone names of world points without any
+-- uiMap bounds of every zone, from the client (for the data build: zone names of world points without any
 -- third-party table); read-only C_Map calls, once per login
 function ns.CollectMapBounds()
     if not ns.DevCollect() or not (C_Map and C_Map.GetMapChildrenInfo and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return end
@@ -117,8 +117,8 @@ function ns.CollectMapBounds()
     if next(o) then store().mapBounds = o end
 end
 
--- where you stood when a trainer's or vendor's window opened beats the shipped coordinates
--- : same zone only, so a sub-map reading never moves an NPC across the world
+-- where you stood when a trainer's or vendor's window opened beats the shipped coordinates:
+-- same zone only, so a sub-map reading never moves an NPC across the world
 function ns.ApplyCollectedPlaces()
     ns.WorldPlaces()
     local c = CraftifyDB and CraftifyDB.collect
@@ -144,6 +144,42 @@ local function item(c, id)
     if not id or c.items[id] or not ns.DevCollect() then return end
     local name, _, quality, _, _, _, _, _, _, _, sell = safe(GetItemInfo, id)
     if name then c.items[id] = { name, quality, sell or 0 } end
+end
+
+-- developer: ask the game for every item in the shipped table (name, quality, vendor sell price; the shipped prices of
+-- Forever's own items can be wrong), STEP items every 0.5 s (gentle on the server's item queries, like browsing a loot
+-- list); up to 3 more passes get the items the server had to send
+local STEP = 40
+function ns.SweepItems(done)
+    if not ns.DevCollect() then print(ns.CHAT .. ns.Tr("turn on /craftify dev collect on first.")); return end
+    local c, ids = store(), {}
+    for id in pairs(ns.ITEMS or {}) do if id > 0 then ids[#ids + 1] = id end end -- real items only
+    table.sort(ids)
+    local i, pass, missed, wrong, read = 1, 1, {}, 0, 0
+    local function step()
+        for _ = 1, STEP do
+            local id = ids[i]
+            if not id then break end
+            i = i + 1
+            local name, _, quality, _, _, _, _, _, _, _, sell = safe(GetItemInfo, id)
+            if name then
+                c.items[id] = { name, quality, sell or 0 }; read = read + 1
+                if (sell or 0) ~= ns.ITEMS[id][2] then wrong = wrong + 1 end
+            else
+                missed[#missed + 1] = id
+                if C_Item and C_Item.RequestLoadItemDataByID then safe(C_Item.RequestLoadItemDataByID, id) end
+            end
+        end
+        if ids[i] then C_Timer.After(0.5, step); return end
+        if pass < 4 and #missed > 0 then
+            print(ns.CHAT .. string.format(ns.Tr("pass %d: %d items still loading from the server, asking again in 5 s."), pass, #missed))
+            ids, i, pass, missed = missed, 1, pass + 1, {}; C_Timer.After(5, step); return
+        end -- the server sends rare items slowly
+        print(ns.CHAT .. string.format(ns.Tr("items read: %d, vendor price differs from our data: %d, not loaded: %d."), read, wrong, #missed))
+        if done then done(wrong, #missed) end
+    end
+    print(ns.CHAT .. string.format(ns.Tr("reading the vendor price of %d items, about %d s. Keep playing, a line here says when it's done."), #ids, math.ceil(#ids / STEP * 0.5)))
+    step()
 end
 
 -- ---- profession window
@@ -214,7 +250,7 @@ function ns.CollectRecipe(c, api, id, line, skill)
                     item(c, r.out)
                 end
             end
-            if not r.src and not info.learned and api.GetRecipeSourceText then -- where the game says the recipe comes from (0.3)
+            if not r.src and not info.learned and api.GetRecipeSourceText then -- where the game says the recipe comes from
                 local t = safe(api.GetRecipeSourceText, id)
                 if type(t) == "string" and t ~= "" and not ns.Secret(t) then r.src = t end
             end
@@ -262,14 +298,16 @@ function ns.CollectTrainer()
     if ratios[1] then -- per character and per trainer, for the database
         local f = median(ratios)
         CraftifyCharDB.trainerFactor, c.trainers[npc].f = f, f
+        CraftifyCharDB.npcFactor = CraftifyCharDB.npcFactor or {}
+        CraftifyCharDB.npcFactor[npc] = f
     end
     ns.ApplyCollectedPlaces()
     return #list
 end
 
--- the rank a trainer service teaches (the cap it raises to), or nil (review #13: by what it requires, not by English words
+-- the rank a trainer service teaches (the cap it raises to), or nil (by what it requires, not by English words
 -- like "Journeyman"): not one of our recipes, and the skill it needs (50/125/200) or the character level (5/10/20/35;
--- Apprentice = skill 0, level 5 -> 75, QA: without it no opened trainer ever counted as teaching the profession)
+-- Apprentice = skill 0, level 5 -> 75: without it no opened trainer would count as teaching the profession)
 local RANK_BY_SKILL, RANK_BY_LEVEL = { [50] = 150, [125] = 225, [200] = 300 }, { [5] = 75, [10] = 150, [20] = 225, [35] = 300 }
 function ns.TrainerRankCap(i, isRecipe)
     if isRecipe then return nil end
@@ -321,6 +359,8 @@ function ns.CollectMerchant()
     if #ratios >= 3 then
         local f = median(ratios)
         CraftifyCharDB.vendorFactor, c.vendors[npc].f = f, f
+        CraftifyCharDB.npcFactor = CraftifyCharDB.npcFactor or {}
+        CraftifyCharDB.npcFactor[npc] = f
     end
     return n
 end
@@ -328,7 +368,7 @@ end
 -- limited supply ("(3)" in the merchant window): never planned as a vendor source; crafted or bought at the auction
 -- instead, a vendor's few are a bonus the merchant glow points at
 ns.LIMITED = { [4357] = true, [4364] = true } -- Rough / Coarse Blasting Powder (Sovik, seen in game)
--- limited only when EVERY vendor seen with it sells it limited (review: one limited seller hid the unlimited ones);
+-- limited only when EVERY vendor seen with it sells it limited (one limited seller must not hide the unlimited ones);
 -- memoized until a merchant window is read again
 local limMemo = {}
 function ns.LimitedVendor(id)
@@ -346,16 +386,20 @@ function ns.LimitedVendor(id)
     return limMemo[id]
 end
 function ns.LimitedReset() limMemo = {} end
--- what trainers / vendors charge you against their base price (1 until such a window was seen)
-local function factor(k)
+-- what trainers / vendors charge you against their base price (1 until such a window was seen). Discounts follow each
+-- NPC's faction reputation, so an NPC you opened keeps its own factor; any other gets the last one seen
+local function valid(f) return type(f) == "number" and f > 0.5 and f <= 1.2 end
+local function factor(k, npc)
+    local own = npc and CraftifyCharDB and CraftifyCharDB.npcFactor and CraftifyCharDB.npcFactor[npc]
+    if valid(own) then return own end
     local f = CraftifyCharDB and CraftifyCharDB[k]
-    return (type(f) == "number" and f > 0.5 and f <= 1.2) and f or 1
+    return valid(f) and f or 1
 end
-function ns.TrainerFactor() return factor("trainerFactor") end
-function ns.VendorFactor() return factor("vendorFactor") end
+function ns.TrainerFactor(npc) return factor("trainerFactor", npc) end
+function ns.VendorFactor(npc) return factor("vendorFactor", npc) end
 
--- ---- Craftsman's Writs and Waylaid Crates (route v2 step 11: W1, W3, W4, W18). What you see in bags, auction results and
--- tooltips, the writ quest and its hand-in, and the rewards you actually got: nothing is guessed (D3).
+-- ---- Craftsman's Writs and Waylaid Crates. What you see in bags, auction results and
+-- tooltips, the writ quest and its hand-in, and the rewards you actually got: nothing is guessed.
 local function wstore()
     local c = store()
     c.writs, c.crates, c.writPrefix, c.cratePrefix = c.writs or {}, c.crates or {}, c.writPrefix or {}, c.cratePrefix or {}
@@ -598,9 +642,9 @@ function ns.CollectWritQuest(e, a1, a2, a3)
     ns.BuildWrits()
 end
 
--- ---- route v2 step 11: flight paths, flight times (T15) and ground speed. Observation only: the flight map you open
+-- ---- flight paths, flight times and ground speed. Observation only: the flight map you open
 -- yourself, the game's control events around a flight (no hook on TakeTaxiNode), your movement speed. New values are
--- pending (K7): the planner's flight paths (CraftifyCharDB.taxiFrozen) change only at a breakpoint (ns.TaxiFreeze).
+-- pending: the planner's flight paths (CraftifyCharDB.taxiFrozen) change only at a breakpoint (ns.TaxiFreeze).
 local function tstore()
     local c = store()
     c.taxi = c.taxi or { v = 1 }
@@ -639,7 +683,7 @@ function ns.CollectTaxi()
         end
     end
 end
--- K7: the flight paths you collected reach the planner only here (called from ns.Breakpoint)
+-- the flight paths you collected reach the planner only here (called from ns.Breakpoint)
 function ns.TaxiFreeze()
     local k = type(CraftifyCharDB) == "table" and CraftifyCharDB.taxiKnown
     if type(k) ~= "table" or not next(k) then return end
@@ -685,7 +729,7 @@ function ns.CollectSpeed()
     if s and s > 0 then CraftifyCharDB.groundSpeed = math.min(14, math.max(CraftifyCharDB.groundSpeed or 0, math.floor(s * 10 + 0.5) / 10)) end
 end
 
--- loot and fishing catches (0.3): what dropped from which creature or game object, and what you fish up in which zone.
+-- loot and fishing catches: what dropped from which creature or game object, and what you fish up in which zone.
 -- Counted once per source (a loot window reopened is the same kill); only items Craftify knows (materials, recipes).
 -- Read when the loot window opens (auto-loot empties it a moment later); never loots or clicks anything.
 local lootSeen = {}
@@ -761,7 +805,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDAT
                      "TAXIMAP_OPENED", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "PLAYER_STARTED_MOVING", "LOOT_OPENED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
-ev:SetScript("OnEvent", function(...) ns.Try("collect event", ns.CollectOnEvent, ...) end) -- errors logged (review #11)
+ev:SetScript("OnEvent", function(...) ns.Try("collect event", ns.CollectOnEvent, ...) end) -- errors logged
 ns.CollectOnEvent = (function(_, e, ...)
     if not CraftifyDB or ns.Secret(...) then return end -- quest ids, rewards and faction lines: skipped when hidden
     if e == "PLAYER_LOGIN" then -- spread over the first seconds: nothing here is needed in the first frame

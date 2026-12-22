@@ -1,6 +1,6 @@
 -- Craftify. Copyright (c) 2026 Favoritchannel. License: GPL-2.0-or-later (see LICENSE and NOTICE).
 -- Craftify: sell leftovers at the auction when it clearly pays, even with "Selling: vendor only" (that setting is about
--- planning). the player: Elixir of Giant Growth to a vendor for 50c while the auction pays ~7s. Information only: Craftify never
+-- planning): Elixir of Giant Growth goes to a vendor for 50c while the auction pays ~7s. Information only: Craftify never
 -- posts an auction; a click opens Auctionator's Selling tab, nothing more.
 local _, ns = ...
 

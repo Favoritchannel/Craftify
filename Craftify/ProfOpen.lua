@@ -85,7 +85,7 @@ function ns.ProfHover(row, o)
     O:SetSize(w * s / us, h * s / us)
     O:SetAttribute("type", "spell"); O:SetAttribute("spell", name)
     O.recipe, O.row = o.spell, row
-    registerClicks() -- the player may have changed the CVar since
+    registerClicks() -- the CVar may have changed since
     O:Show()
 end
 -- after the window opens: select the recipe the click was for
@@ -93,11 +93,11 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("TRADE_SKILL_SHOW"); ev:RegisterEvent("PLAYER_REGEN_DISABLED")
 function ns.ProfOpenEvent(e)
     if e == "PLAYER_REGEN_DISABLED" then O:Hide(); return end -- the last moment it may be hidden
-    if not InCombatLockdown() then O:Hide() end -- QA P1: the window is open now; a 2nd click on the cover would cast it again (closes it)
+    if not InCombatLockdown() then O:Hide() end -- the window is open now; a 2nd click on the cover would cast it again (closes it)
     local spell = ns.pendingRecipe
     if not spell then return end
     ns.pendingRecipe = nil
-    -- never selected from a timer: the game's OpenRecipe without the player's click is a blocked action.
+    -- never selected from a timer: the game's OpenRecipe without your own click is a blocked action.
     -- The window is open now, so the row's next click selects it (UI.lua selectRecipe)
     print(ns.CHAT .. string.format(ns.Tr("Profession open: click the row again to pick %s."), ns.SpellName(spell) or "?"))
 end
@@ -206,8 +206,8 @@ function ns.BulkBoxShow(s)
     local w = ns.QuestBuys and ns.QuestBuys()[id]
     boxOpen(idx, w and w.n, s)
 end
--- a Craftify buy row clicked at a merchant (D1): the n still needed goes into our box under the merchant window, the player
--- presses Buy. false when this merchant doesn't sell it (the row pins the vendor instead)
+-- a Craftify buy row clicked at a merchant: the n still needed goes into our box under the merchant window, and you
+-- press Buy. false when this merchant doesn't sell it (the row pins the vendor instead)
 function ns.MerchantFill(id, n)
     local idx = (n or 0) > 0 and ns.MerchantIndexOf(id)
     if not idx then return false end
@@ -251,8 +251,8 @@ function ns.BulkEvent(e, a, b)
 end
 mev:SetScript("OnEvent", function(_, e, a, b) ns.Try("bulk event", ns.BulkEvent, e, a, b) end)
 
--- ---- route v2 steps 25, 26, 28: three secure buttons. The game runs their action on YOUR click or key, nothing else ----
--- (clean-room notes 1, 2, 5). Each is a SecureActionButtonTemplate on UIParent, placed by screen position (anchoring one to
+-- ---- three secure buttons. The game runs their action on YOUR click or key, nothing else ----
+-- Each is a SecureActionButtonTemplate on UIParent, placed by screen position (anchoring one to
 -- our frames or the game's would make those protected), changed only out of combat: a change asked for in combat waits
 -- for PLAYER_REGEN_ENABLED. No protected call from addon code, no raid mark, no hidden popup, nothing on a timer.
 --   25 target: "/targetexact <name>" of the quest's next NPC (ns.mapTarget), the name in your client's language (Nav.lua)
@@ -365,7 +365,7 @@ local function apply()
     cur.pending = nil
     if not cur.typed then cur.typed = secureSet(TB, "type", "macro") and secureSet(IB, "type", "item") and secureSet(SB, "type", "macro") end
     if not cur.mark and ns.SetQuestMark then ns.SetQuestMark(TB.icon); cur.mark = true end -- (Nav.lua loads after this file)
-    -- 25: the quest's next NPC; paused (U6) = none
+    -- the quest's next NPC; paused = none
     local t = ns.mapTarget
     local name = not (ns.Paused and ns.Paused()) and type(t) == "table" and t.name and ns.NpcLocalName and ns.NpcLocalName(t.name) or nil
     local macro = name and ("/targetexact " .. name) or ""

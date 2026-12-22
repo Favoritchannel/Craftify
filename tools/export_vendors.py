@@ -1,6 +1,6 @@
 """Writes VENDOR_MATS (who sells what, base price) and NPC_PLACES (where those vendors stand) in CraftPath's
 Data_Recipes.lua from our own database (db/craftpath.sqlite). Prices are base prices: the add-on applies the player's
-own vendor factor (Collect.lua). The collector's vendors and spots win (build_db.py).
+own vendor factor (Collect.lua). The collector's vendors and spots win.
 
 usage: python -I export_vendors.py [db] [Data_Recipes.lua]
 """

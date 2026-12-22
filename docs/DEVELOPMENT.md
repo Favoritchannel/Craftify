@@ -11,8 +11,12 @@
 ```
 lua tests/Craftify_ui_test.lua        # UI and quest logic: must end with ALL PASSED
 lua tests/Craftify_test.lua           # planner and pricing: must end with ALL PASSED
-lua sim/sim300.lua all 2 P0            # every profession 1 -> 300, 2 seeds, snapshot prices
+ITEMS=scan/Data_Items.lua lua sim/sim300.lua all 2 P0   # every profession 1 -> 300, 2 seeds, on a price scan
 ```
+
+`ITEMS` points at a copy of `Craftify/Data_Items.lua` whose third column (auction price) is filled from an auction scan; the bundled file ships with no auction prices. Without it the run still works on estimates, but Tailoring stops at 280: its last patterns come only from the auction or drops.
+
+More simulator options (see the header of `sim/sim300.lua`): `START=125` installs the add-on at that skill, `STOPS=75,225` logs the player out at those skills and back in `AWAY` days later, `DRIFT=15` moves the prices by up to that percent while away.
 
 Run everything from the repository root: the scripts load `Craftify/Craftify.toc` by that path.
 

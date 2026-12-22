@@ -41,7 +41,7 @@ local function frame(kind)
     o.SetText = function(self, t) self._text = t; local fs = rawget(self, "_fs"); if fs then fs._text = t end end -- a button draws its text in its font string
     o.SetFontString = function(self, fs) self._fs = fs end
     o._attr = {}
-    o.SetAttribute = function(self, k, v) rawget(self, "_attr")[k] = v end -- secure buttons (steps 25-28 read them back)
+    o.SetAttribute = function(self, k, v) rawget(self, "_attr")[k] = v end -- secure buttons (their tests read the attributes back)
     o.GetAttribute = function(self, k) return rawget(self, "_attr")[k] end
     o.GetText = function(self) return self._text end
     o.GetStringWidth = function(self) -- about half the font size per letter (the fit dump needs real-ish widths)
@@ -151,7 +151,7 @@ local ADDON_FILES = {}
 for f in io.open("Craftify/Craftify.toc"):read("*a"):gmatch("[^\r\n]+") do -- the files in the toc's order, like the game
     if f:match("%.lua$") and not f:match("^#") then ADDON_FILES[#ADDON_FILES + 1] = f; assert(loadfile("Craftify/" .. f))("Craftify", ns) end
 end
-CraftifyDB = { routeMode = "balanced", modeChosen = true } -- (U12: a mode picked, the purse default has its own test) the suite was written for Balanced; the Fast default is tested at the end
+CraftifyDB = { routeMode = "balanced", modeChosen = true } -- (a mode picked, the purse default has its own test) the suite was written for Balanced; the Fast default is tested at the end
 fire("ADDON_LOADED", "Craftify")
 fire("PLAYER_LOGIN")
 local SOFT = os.getenv("CP_SOFT") -- list every failure in one run instead of stopping at the first
@@ -252,7 +252,7 @@ do
     CraftifyDB.autoAH, CraftifyDB.autoTrainer = nil, nil
     check(ah and tr, "Opens by itself unticked: no panel at the auction (button stays) or the trainer")
 end
--- 5. regressions from the testers
+-- 5. regressions
 do
     -- skill with the profession window closed: GetProfessions has holes, cooking sits in slot 5
     local saveBase = C_TradeSkillUI.GetBaseProfessionInfo
@@ -347,7 +347,7 @@ do
     check(ok and route[#route].to == 300, "route 84 -> 300 at 100% all the way: " .. table.concat(txt, ", "))
     local alliance = ns.FishZones({ skill = 30, mod = 0, side = "A", cont = 0, cook = 0 })[1]
     check(alliance.zone[4] ~= "H" and alliance.zone[3] == 0, "Alliance in the Eastern Kingdoms at 30: " .. alliance.zone[1])
-    -- clean data: classic world DB zones only; Forever-only ones (Mount Hyjal) come from in-game catches later (0.3)
+    -- clean data: classic world DB zones only; Forever-only ones (Mount Hyjal) come from in-game catches later
     check(ns.FISH_ZONES[616] == nil and ns.FISH_ZONES[17] and ns.FISH_ZONES[17][5] == -20, "clean fishing data: classic zones with their skill, no Forever-only zone bundled")
     ns.Select(ns.FISHING); ns.Panel:Show(); ns.lastError = nil; ns.Panel.Render()
     local kinds = {}
@@ -667,7 +667,7 @@ if WRITS_ON then
     check(pc and pd and pc < pd, "unchecked writs: the 5s item ranks above the 18g one (" .. tostring(pc) .. " vs " .. tostring(pd) .. ")")
 end
 -- 19. (the v2 board has no sort switch: it sorts by state, then cost) - retired
--- 20. rewards: nothing guessed (D3): "rep ?" until a hand-in; the turn-in's reputation message gives the real number
+-- 20. rewards: nothing guessed: "rep ?" until a hand-in; the turn-in's reputation message gives the real number
 if WRITS_ON then
     local w
     for _, x in pairs(ns.WRITS) do if x[2] > 0 and (not w or x[1] < w[1]) then w = x end end
@@ -710,7 +710,7 @@ if WRITS_ON then
     check(todo.step._text:find("Item ready"), "item in bags: 'Item ready, bring it to the customer'")
     bags[w[1]], bags[w[2]] = nil, nil; AuctionHouseFrame:Hide()
 end
--- 21b. the player: Craft on a held writ orders it: Purchases > Orders, a small quest in Quest / Leveling / the tracker (learn
+-- 21b. Craft on a held writ orders it: Purchases > Orders, a small quest in Quest / Leveling / the tracker (learn
 --      the recipe first when you don't know it); Craft again = Undo order; the turn-in ends the order. Rank-estimated rep.
 if WRITS_ON then
     local P = ns.Panel
@@ -1022,7 +1022,7 @@ if WRITS_ON then
     check(searched and not searched:find("^Craftsman's Writ"), "a click on the row searches the item (its writ shows up too): " .. tostring(searched))
     AuctionHouseFrame:Hide(); CraftifyDB.writsOpen = nil
 end
--- 25d. disenchanting for Enchanting skill (Forever: a point each up to 20, rarer to 60) - the player
+-- 25d. disenchanting for Enchanting skill (Forever: a point each up to 20, rarer to 60)
 do
     check(ns.DisenchantChance and ns.DisenchantChance(10) == 1 and ns.DisenchantChance(50) == 0.25, "disenchant skill-up rule loaded")
     local items = { -- bag 0: a cheap green belt, a dearer green sword, a white shirt, a green above your skill
@@ -1038,7 +1038,7 @@ do
     local list = ns.DisenchantCandidates(5)
     check(#list == 2 and list[1].name == "Green Belt" and list[2].name == "Green Sword", "bags: 2 greens to disenchant at skill 5, cheapest first (white and too-high skipped)")
     ns.Skill = function(line) if line == 333 then return 5 end return oldS(line) end
-    -- T1: the item tooltip's disenchant block (lines only: AddLine / AddDoubleLine)
+    -- the item tooltip's disenchant block (lines only: AddLine / AddDoubleLine)
     data[9005] = { "Green Bracers 24", 2, 24, 4, 120 }; data[9006] = { "Blue Axe 30", 3, 30, 2, 900 }
     local function tipOf(id) local t = {}; ns.DisenchantTip({ AddLine = function(_, l) t[#t + 1] = l end, AddDoubleLine = function(_, l, r) t[#t + 1] = l .. " = " .. r end }, id); return t end
     local tl = tipOf(9001)
@@ -1140,17 +1140,17 @@ do
     ns.questCache = nil
     for _, o in ipairs(ns.BuildQuest().objectives) do if o.kind == "target" then tgt = o end end
     check(tgt and tgt.done, "white bracers in the bags: ticked")
-    -- QA: green bracers are kept for enchanting, never counted as disenchant fodder
+    -- green bracers are kept for enchanting, never counted as disenchant fodder
     items[#items].quality = 2; data[9010] = { "Green Bracers", 2, 12, 4, 30 }
     ns.DECountsReset()
     local withB = ns.DECount(-20)
     check(withB == 2, "green bracers kept for the enchants, not counted to disenchant (" .. withB .. " = the other 2 greens)")
     data[9010] = nil
-    -- QA: greens bought at the auction wait in the mail and count
+    -- greens bought at the auction wait in the mail and count
     CraftifyCharDB.mail = { items = { [9001] = 3 } }
     check(ns.InMail(-20) == 3, "3 greens in the mailbox count: " .. ns.InMail(-20))
     CraftifyCharDB.mail = nil
-    -- QA: Lesser Magic Essence: Auctionator's 1s89 beats the vendor's 8s (it sells by the thousand)
+    -- Lesser Magic Essence: Auctionator's 1s89 beats the vendor's 8s (it sells by the thousand)
     local ectx = ns.MakeCtx({ faction = "H", scanned = {}, now = time(), external = function(id) if id == 10938 then return 189 end end })
     local lp, lsrc = ectx.buy(10938)
     check(lp == 189 and lsrc == "external", "Lesser Magic Essence: " .. tostring(lp) .. " from " .. tostring(lsrc))
@@ -1173,7 +1173,7 @@ do
     GetProfessionInfo = function() return "Tailoring", 0, 142, 150, 0, 0, 197 end
     ns.Select(197)
 end
--- 25e. the player's crash: Enchanting 75 with crafted Lesser Magic Wands in the bags (the sell check compared a lost value)
+-- 25e. a crash: Enchanting 75 with crafted Lesser Magic Wands in the bags (the sell check compared a lost value)
 do
     local P = ns.Panel
     local gp, gi, gii = GetProfessionInfo, GetItemInfo, GetItemInfoInstant
@@ -1194,7 +1194,7 @@ do
     GetProfessionInfo = function() return "Tailoring", 0, 142, 150, 0, 0, 197 end
     ns.Select(197)
 end
--- 25e2. the player: Enchanting 219/225, 14 Vision Dust, Enchant Bracer - Strength known (yellow, 1 dust): finish the 6 points
+-- 25e2. a player at Enchanting 219/225, 14 Vision Dust, Enchant Bracer - Strength known (yellow, 1 dust): finish the 6 points
 -- with it, not "learn Greater Defense from Hgarth + buy a Truesilver Rod"
 do
     local bracer
@@ -1268,7 +1268,7 @@ do
     check(tAt and mAt and mAt < tAt, "Cooking 218: the cheese is bought in the stage that ends at 225 (cheese " .. tostring(mAt) .. ", hand-in " .. tostring(tAt) .. ")")
     GetProfessionInfo = gp; ns.Select(197)
 end
--- 25g. the plain plan (0.5: our own baseline, no guide) at today's prices, next to ours
+-- 25g. the plain plan (our own baseline) at today's prices, next to ours
 do
     local P = ns.Panel
     ns.Select(197); ns.SetTarget(300); P.overview = false; P:Show(); P.tab = "costs"; P.offset = 0; ns.lastError = nil; P.Render()
@@ -1344,7 +1344,7 @@ do
     P.openStage, P.offset = nil, 0
     GetRealZoneText, C_Map.GetBestMapForUnit, GetProfessionInfo = saveZone, saveMap, oldGPI
 end
--- 25n. the player at a vendor: no hint. Every open buy (also the ones planned at the auction, also later stages) glows, on both
+-- 25n. a player at a vendor: no hint. Every open buy (also the ones planned at the auction, also later stages) glows, on both
 --      pages (merchant index by page), and its tooltip says how many the route needs
 do
     local q = ns.BuildQuest()
@@ -1501,11 +1501,11 @@ do
     check(g and g > 0, "the plain plan's spend for the same range prices without errors: " .. tostring(g))
     ns.JourneyCheck(line, 300)
     check(j.done and j.plain == g and ns.JourneyText(line):find("plain plan", 1, true) ~= nil, "at 300 the journey closes with the bill against the plain plan")
-    do -- an older finished journey (measured against a guide) gets the plain plan instead; Penny Pincher counts it
+    do -- an older finished journey (measured against an outside figure) gets the plain plan instead; Penny Pincher counts it
         CraftifyCharDB.journey[line] = { from = j.from, t = j.t, done = j.done, ah = 1000, guide = 99999999 }
         ns.JourneyCheck(line, 300)
         local o = CraftifyCharDB.journey[line]
-        check(o.guide == nil and o.plain == g, "older journey: the guide figure dropped, the plain plan's put in")
+        check(o.guide == nil and o.plain == g, "older journey: the comparison figure dropped, the plain plan's put in")
         if ns.AchRefresh then ns.AchRefresh() end
         local p = CraftifyDB.ach and CraftifyDB.ach.prog
         local c = p and p.chars and next(p.chars) and select(2, next(p.chars))
@@ -1516,7 +1516,7 @@ do
     check(ns.JourneyTotal(j) == 12845, "after 300 nothing more is counted")
     CraftifyCharDB.journey = nil
 end
--- 25r2. QA #3: an unlearned profession (max 0) forgets its known recipes and a stale journey; no journey just for a look
+-- 25r2. an unlearned profession (max 0) forgets its known recipes and a stale journey; no journey just for a look
 do
     local saveP, saveI, saveK, saveJ = GetProfessions, GetProfessionInfo, CraftifyCharDB.known, CraftifyCharDB.journey
     GetProfessions = function() return 1 end
@@ -1535,7 +1535,7 @@ do
     check(CraftifyCharDB.known[7418], "no profession data (login): the known list is kept")
     GetProfessions, GetProfessionInfo, CraftifyCharDB.known, CraftifyCharDB.journey = saveP, saveI, saveK, saveJ
     ns.Select(197)
-    -- QA #6: a target click tells the log why the tail moved
+    -- a target click tells the log why the tail moved
     local saveR, why = ns.Recalc, nil
     ns.Recalc = function() why = ns.recalcWhy end
     ns.SetTarget(ns.state.target == 300 and 225 or 300)
@@ -1557,6 +1557,24 @@ do
     f.which = "DELETE_ITEM"
     check(ns.EnchantMacro() == "", "another question on screen: does nothing")
     for i = 1, 4 do _G["StaticPopup" .. i] = saved[i] end
+end
+-- 25j. /craftify dev items: the game's vendor price of every shipped item, a second pass for items that had to load
+do
+    local oldItems, oldGII, oldDB, loaded = ns.ITEMS, GetItemInfo, CraftifyDB.collect, false
+    ns.ITEMS = { [1] = { "A", 100, 0, 0, 1, 0 }, [2] = { "B", 80000, 0, 0, 4, 0 }, [3] = { "C", 5, 0, 0, 1, 0 } }
+    GetItemInfo = function(id)
+        local d = ({ [1] = { "A", 100 }, [2] = { "B", 5000 }, [3] = loaded and { "C", 5 } or nil })[id]
+        if d then return d[1], "", 1, 1, 1, "", "", 1, "", 0, d[2] end
+    end
+    CraftifyDB.collect, CraftifyDB.devCollect = nil, true
+    local got
+    ns.SweepItems(function(wrong, missed) got = { wrong, missed } end)
+    loaded = true; runTimers()
+    local c = CraftifyDB.collect.items
+    check(got and got[1] == 1 and got[2] == 0 and c[2][3] == 5000 and c[3][3] == 5, "dev items: real vendor prices saved, the wrong shipped one counted, late-loading items read on the second pass")
+    CraftifyDB.devCollect = nil; ns.SweepItems(function() got = "ran" end)
+    check(got ~= "ran", "dev items: needs the developer switch")
+    ns.ITEMS, GetItemInfo, CraftifyDB.collect = oldItems, oldGII, oldDB
 end
 -- 25i. the collector: profession, trainer and merchant windows go into CraftifyDB.collect (the developer switch on)
 do
@@ -1644,7 +1662,7 @@ do
     GetNumTrainerServices, GetMerchantNumItems, GetMerchantItemID, GetMerchantItemInfo, GetItemInfo, GetTrainerServiceInfo, GetTrainerServiceSkillReq, GetTrainerServiceCost, GetTrainerServiceLevelReq = unpack(oldG, 1, 9)
     CraftifyDB.collect, CraftifyDB.devCollect = nil, nil
 end
--- 25h. novice QA: the words card hides for good; the zone by map id on any language; an old "Quest done" stays away
+-- 25h. the words card hides for good; the zone by map id on any language; an old "Quest done" stays away
 do
     local P = ns.Panel
     local function rowsWith(s) local n = 0; for _, r in ipairs(P.lastRows) do local t = rawget(r.frame, "text") and r.frame.text._text; if t and t:find(s, 1, true) then n = n + 1 end end; return n end
@@ -1666,7 +1684,7 @@ end
 do
     local first = ns.NearestTrainers(333, 75, 3, nil, 75)[1]
     check(first and first[1] == "Jhag", "start Enchanting in Orgrimmar: the lowest tier first -> " .. tostring(first and first[1]))
-    -- QA: the player opened Jhag and Godan while he still had Enchanting (the window hides what you know), then dropped it;
+    -- a player opened Jhag and Godan while still having Enchanting (the window hides what you know), then dropped it;
     -- a missing entry proves nothing: stay in Orgrimmar, never Mot in Thunder Bluff
     CraftifyDB.trainerSaw = { [11066] = { spells = { 7454, 7457, 7748, 7771 }, ranks = {}, t = time() },
                                [3345] = { spells = { 7867 }, ranks = {}, t = time() } }
@@ -1678,7 +1696,7 @@ do
     CraftifyDB.trainerSaw = { [11066] = { spells = {}, ranks = { [75] = true }, t = time() } } -- a seen Apprentice rank confirms
     local conf = ns.NearestTrainers(333, 75, 3, nil, 75)
     check(conf[1] and conf[1][1] == "Jhag", "a trainer seen teaching Apprentice stays listed")
-    -- sim QA S14: a trainer in your zone who teaches it beats "the one who teaches most of the list"
+    -- a trainer in your zone who teaches it beats "the one who teaches most of the list"
     local saveNT = ns.NearestTrainers
     local magar, meilosh = { "Magar", 150, "Orgrimmar", 63.6, 49.9, "H", 3363 }, { "Meilosh", 300, "Winterspring", 25.6, 31.9, "N", 11557 }
     ns.NearestTrainers = function(_, _, _, spell) if spell == 3813 then return { magar, meilosh } end return { meilosh } end
@@ -1686,7 +1704,7 @@ do
     ns.AssignTrainers(197, wants)
     check(wants[1].npc.name == "Magar" and wants[2].npc.name == "Meilosh", "a recipe the trainer here teaches stays here (3813 -> Magar, not Winterspring)")
     ns.NearestTrainers = saveNT
-    -- sim QA: the professions overview plans again only the profession whose skill moved, and all of them after a scan
+    -- the professions overview plans again only the profession whose skill moved, and all of them after a scan
     do
         local P, saveLP, saveGPI, calls = ns.Panel, ns.LevelPlan, GetProfessionInfo, 0
         local sk = 140
@@ -1814,7 +1832,7 @@ do
     check(P.settings:IsShown(), "the gear opens the settings")
     local S = P.settings
     S.Refresh(); P.overview = true; P.Render(); runTimers()
-    -- 350: +1 row for "Disenchant info in tooltips" (T1); 385: +1 row "Font" and its 16 px preview line (T6), both
+    -- 350: +1 row for "Disenchant info in tooltips"; 385: +1 row "Font" and its 16 px preview line, both
     -- columns were full and the preview must sit under the picker it previews
     check(S._h < 420 and CraftifyDB.enchantBtn == nil, "compact settings (" .. S._h .. " px, was ~990); enchant button off by default") -- 2.1.3: +1 section, "Opens by itself"
     check(ns.lastError == nil and P.listTop == 72, "overview list from 72 (no empty space)")
@@ -2428,7 +2446,7 @@ do
     check(ns.Duration(30) == "~30 sec" and ns.Duration(3 * 3600 + 600) == "~3 h 10 min", "durations read well")
     ns.Panel.tab = "route"; ns.Panel:Show(); ns.Panel.Render(); check(ns.lastError == nil, "route renders with times")
 end
--- 55c. the player: a pattern only one vendor sells (Pattern: Raptor Hide Harness, Tunkk in Arathi Highlands) names him, never
+-- 55c. a pattern only one vendor sells (Pattern: Raptor Hide Harness, Tunkk in Arathi Highlands) names him, never
 --      "any trade supplies vendor" in your capital; thread still goes to the capital's trade supplies
 do
     local g = ns.VendorGroups({ { id = 13287, source = "vendor", count = 1, price = 2500 } }, "H", "Orgrimmar", function() return 0 end)
@@ -2436,7 +2454,7 @@ do
     local t = ns.VendorGroups({ { id = 2321, source = "vendor", count = 5, price = 100 } }, "H", "Orgrimmar", function() return 0 end)
     check(t[1] and (t[1].npc == 0 or t[1].zone == "Orgrimmar"), "Fine Thread: a trade supplies vendor in your city")
 end
--- 55d. the player: a far recipe vendor costs the real way there and back; the same pattern on the auction for less than
+-- 55d. a far recipe vendor costs the real way there and back; the same pattern on the auction for less than
 --      vendor + trip is bought there (no trip), and a dearer one still sends you to the vendor
 do
     local rt, far = ns.RoundTrip("Arathi Highlands", "H", "Orgrimmar"), ns.TRIP_FAR
@@ -2447,7 +2465,7 @@ do
     check(rt > far and src(math.floor((2500 + rt) * 0.8)) == "ah" and src(5000) == "ah" and src(2500 + rt + 5000) == "vendor",
         "Pattern: Raptor Hide Harness: trip " .. rt .. " > flat " .. far .. "; auction under vendor + trip wins, far over it the vendor")
 end
--- 55b. the player: an English client's tooltip font has no Cyrillic: our RU lines get Craftify's font, the game's lines
+-- 55b. an English client's tooltip font has no Cyrillic: our RU lines get Craftify's font, the game's lines
 --      keep theirs, and the font comes back when the tooltip clears
 do
     local fonts, lines = {}, {}
@@ -2566,7 +2584,7 @@ do
     bags[product] = 12
     C_Container.GetContainerNumFreeSlots = function() return 0, 0 end -- full bags
     local q = ns.BuildQuest()
-    -- rule 14: sells are an optional section at
+    -- sells are an optional section at
     -- the very bottom, never the current row; with full bags the section opens by itself
     local lastWork, firstSell, sell = 0, nil, nil
     for i, o in ipairs(q.objectives) do
@@ -2592,7 +2610,7 @@ do
     C_Container.GetContainerNumFreeSlots = function() return 30, 0 end
     bags[product] = nil; CraftifyCharDB.known[old] = nil
 end
--- 58b. the player (Engineering 178): the current step's in-between craft: the quest's make row asks for the whole step with its
+-- 58b. a player at Engineering 178: the current step's in-between craft: the quest's make row asks for the whole step with its
 --      margin, and the Leveling card shows it as its own row with the same number (EN/RU/UA fit the row)
 do
     for k in pairs(bags) do bags[k] = nil end
@@ -2613,17 +2631,17 @@ do
     end
     ns.SetLang("en")
     local saveKnown = CraftifyCharDB.known -- the player knows the stage's recipes: one stage 182-225 (Solid Dynamite ... Large Seaforium)
-    CraftifyCharDB.known = { [m.spell] = true, [3972] = true, [12586] = true, [3967] = true } -- the stage below; Large Seaforium too (its schematic's far vendor is a real trip now, T5)
+    CraftifyCharDB.known = { [m.spell] = true, [3972] = true, [12586] = true, [3967] = true } -- the stage below; Large Seaforium too (its schematic's far vendor is a real trip now)
     for _, s in ipairs(ns.plan.steps) do CraftifyCharDB.known[s.spell] = true end
     ns.Recalc()
-    -- the player's stage as he had it (the planner may now pick Goblin Land Mine over Seaforium at 216: a fee tie, T5 trip pricing)
+    -- the stage as recorded (the planner may now pick Goblin Land Mine over Seaforium at 216: a fee tie, far-trip pricing)
     local function st(spell, a, b) local n = 0; for x = a, b - 1 do n = n + 1 / ns.Chance(ns.RECIPES[spell], x) end
         return { spell = spell, from = a, to = b, crafts = n, mean = n, net = 0, unit = 0, learn = 0 } end
     ns.plan.steps = { st(12586, 182, 193), st(3967, 193, 200), st(3972, 200, 225) }
     ns.questCache = nil; q = ns.BuildQuest()
     for _, o in ipairs(q.objectives) do if o.kind == "make" and o.cur then m = o end end
-    -- the player's stone (7912): the buy covers the whole stage once (both powder consumers), the make row only this step's powder;
-    -- the powder row names every consumer; his 190 stone is no surplus, ~156 beyond the route is
+    -- the stone (7912): the buy covers the whole stage once (both powder consumers), the make row only this step's powder;
+    -- the powder row names every consumer; the 190 stone held is no surplus, ~156 beyond the route is
     local stageN, powderN, stone, uses = 0, 0, nil, nil
     for _, it in ipairs(ns.Shopping(q.steps, ns.plan.ctx)) do
         if it.id == 7912 then stageN = it.count end
@@ -2677,7 +2695,7 @@ do
     CraftifyCharDB.known = saveKnown; CraftifyCharDB.route = {}; ns.plan = nil
     for k in pairs(bags) do bags[k] = nil end
 end
--- 58c. the player (Engineering 207): the luck margin is capped at max(2 crafts, 15%); a short step tops up instead
+-- 58c. a player at Engineering 207: the luck margin is capped at max(2 crafts, 15%); a short step tops up instead
 check(ns.WithMargin(20, 100) == 23 and ns.WithMargin(5, 4) == 7 and ns.WithMargin(4, 0) == 4 and ns.WithMargin(40, 400) == 46,
     "luck margin: 20 -> 23 (15%), 5 -> 7 (sd 1.3 < 2), no variance -> none, 40 -> 46")
 -- 58. in-between items for later stages are made now too, from materials you already have (not bought for it)
@@ -2714,7 +2732,7 @@ do
             local full = 0
             for _, it in ipairs(cur and ns.Shopping({ cur }, ns.plan.ctx) or {}) do if it.id == pick.id then full = it.count end end
             check(m.ahead == nil and full > 0 and m.need == full, string.format("current step's make: %s %d = the whole step with its margin (%d), nothing ahead", ns.ITEMS[pick.id] and ns.ITEMS[pick.id][1] or pick.id, m.need, full))
-            local soon, n, uses, early = {}, 0, {}, nil -- a later step's in-between items wait for their step (F4)
+            local soon, n, uses, early = {}, 0, {}, nil -- a later step's in-between items wait for their step
             for _, s in ipairs(q1.steps) do if s.to > ns.state.skill and n < 2 then soon[s.spell], n = true, n + 1 end end
             local stageList = ns.Shopping(q1.steps, ns.plan.ctx)
             for _, it in ipairs(stageList) do uses[it.id] = it.uses end
@@ -2848,7 +2866,7 @@ do
     -- friendly NPC name plates: the game's setting, only from the Settings switch
     ns.FriendlyPlates(true); check(cvars.nameplateShowFriendlyNPCs == "1" and ns.FriendlyPlates(), "Settings: friendly name plates on")
     ns.FriendlyPlates(false); check(cvars.nameplateShowFriendlyNPCs == "0" and not ns.FriendlyPlates(), "and off")
-    -- QA: the player's own switch (Shift+V) survives a fight; only a click combat blocked is applied after it
+    -- the player's own switch (Shift+V) survives a fight; only a click combat blocked is applied after it
     CraftifyDB.npcPlates = true; cvars.nameplateShowFriendlyNPCs = "0"
     fire("PLAYER_REGEN_ENABLED")
     check(cvars.nameplateShowFriendlyNPCs == "0", "after combat the player's own plate setting is left alone")
@@ -2859,7 +2877,7 @@ do
         ns.SetLang("ru"); local ru = ns.Tr(k); ns.SetLang("en"); assert(ru ~= k, "not translated: " .. k)
     end
     check(true, "quest guide texts translated")
-    -- a pin you clicked yourself wins over the quest until the quest moves on (QA)
+    -- a pin you clicked yourself wins over the quest until the quest moves on
     ns.AutoTarget({ name = "Daryl Stack", zone = "Hillsbrad Foothills", x = 63.7, y = 20.8 }, "Learn")
     ns.mapTarget = { name = "My Vendor", map = 1, x = 0.2, y = 0.2 }
     ns.AutoTarget({ name = "Daryl Stack", zone = "Hillsbrad Foothills", x = 63.7, y = 20.8 }, "Learn")
@@ -2965,7 +2983,7 @@ do
     check(#msgs == 1 and msgs[1]:find(ns.ITEMS[4404][1], 1, true), "three craft rows, one skill-up: one message for the cast recipe: " .. table.concat(msgs, " | "))
     ns.QuestFeedback({ line = 999, objectives = {} }); ns.lastCast = nil
 end
--- 48c. the player, Engineering 62/150 in Orgrimmar: a committed Crude Scope step, bags full of bomb materials. Own stock first:
+-- 48c. a player, Engineering 62/150 in Orgrimmar: a committed Crude Scope step, bags full of bomb materials. Own stock first:
 --      the bombs he can make take the points, the scope buys shrink, nothing they use is listed to sell; the commitment
 --      runs out ~30 min after the last purchase
 do
@@ -3041,8 +3059,8 @@ do
     -- the whole stage's errands (the scope step's learn and buys too) come first, then crafting in route order
     check(ns.plan.steps[1].spell == 3923 and bomb > 0 and scope > bomb and lastErrand > 0 and lastErrand < firstCraft,
         "errands of every step before the first craft, bomb craft before scope craft: " .. table.concat(list, " "))
-    -- 48d2. the player's case (Engineering 178): a later step's buy sits above the first craft on a fresh list; on a committed list
-    --       a row that turns up mid-stage goes below the rows already shown (rule 13)
+    -- 48d2. a player at Engineering 178: a later step's buy sits above the first craft on a fresh list; on a committed list
+    --       a row that turns up mid-stage goes below the rows already shown
     local saveQ = CraftifyCharDB.quest
     CraftifyCharDB.quest = {}
     ns.questCache = nil
@@ -3066,7 +3084,7 @@ do
     check(rec and #rec.rows > 0 and pos and pos > lastCraft, "committed list: the row that turned up mid-stage goes below the crafts: " .. tostring(pos) .. " > " .. lastCraft)
     CraftifyCharDB.quest = saveQ
     CraftifyCharDB.known = saveKnown; CraftifyCharDB.route = {}; ns.plan = nil
-end-- 48f. the player crafting bombs from his stock 62 -> 66 -> 69: the rows keep their order, the bomb row stays (ticked at the end)
+end-- 48f. a player crafting bombs from stock 62 -> 66 -> 69: the rows keep their order, the bomb row stays (ticked at the end)
 do
     for k in pairs(bags) do bags[k] = nil end
     local skill = 62
@@ -3094,7 +3112,7 @@ do
         for _, k in ipairs(a) do if not pos[k] or pos[k] < last then return false, k end; last = pos[k] end
         return true
     end
-    -- route v2 S7: plans are frozen proposals now; "Recalculate" re-plans with the route on screen preferred (as the old
+    -- plans are frozen proposals now; "Recalculate" re-plans with the route on screen preferred (as the old
     -- second recompute did), then he bought something: the route is committed
     ns.state.skill = 62; ns.recalcWhy = "you asked"; ns.Recalc(); ns.CommitRoute()
     local k62, b62 = rows()
@@ -3124,7 +3142,7 @@ do
     check(ns.LimitedVendor(990777) and not ns.LimitedVendor(2320), "a merchant's '(3)' marks the item as limited")
     CraftifyDB.collect.vendors[999001] = nil
     ns.plan = nil; CraftifyCharDB.route = {}
-end-- 48h. the player's 0-75 summary said 16g: the stage counts its own items and fees only; an unrelated buy, a later stage's material
+end-- 48h. a 0-75 summary said 16g: the stage counts its own items and fees only; an unrelated buy, a later stage's material
 --      and a stale purse reading after a failed buy don't count; a small gap to the plan reads "about as planned"
 do
     for k in pairs(bags) do bags[k] = nil end
@@ -3146,7 +3164,7 @@ do
     ns.PendingBuy(mine, 5, 1700000, 202, time() - 3600) -- confirmed an hour ago, then failed
     ns.OnBought(); runTimers()
     check(CraftifyCharDB.quest[202].spent == 600, "a stale purse reading isn't a purchase: " .. tostring(CraftifyCharDB.quest[202].spent))
-    -- review #4: a vendor buy is booked only when the gold left; a stack far over the stage's need counts its share only
+    -- a vendor buy is booked only when the gold left; a stack far over the stage's need counts its share only
     local need = ns.StageNeed(mine)
     ns.SpendConfirm(202, "vendor", 400, mine, need) ; runTimers() -- the purse didn't move: a failed buy
     check(CraftifyCharDB.quest[202].spent == 600, "a failed vendor buy books nothing")
@@ -3176,7 +3194,7 @@ do
     for _ = 1, 4 do if ns.AuctionatorHint("Craftify Engineering") then shown = shown + 1 end end
     check(shown == 3, "the where-to-find-it hint: the first 3 times only (" .. shown .. ")")
     Auctionator, AuctionHouseFrame, AuctionatorTabs_Shopping, CraftifyDB.aucHints = saveA, saveAH, nil, saveHints
-end-- 48j. the player in Orgrimmar, Engineering 75: "Copper Modulator x29 from Ruppo Zipcoil, The Hinterlands" - a far vendor carries
+end-- 48j. a player in Orgrimmar, Engineering 75: "Copper Modulator x29 from Ruppo Zipcoil, The Hinterlands" - a far vendor carries
 --      its trip: craft it (or the auction) instead; a vendor in your own city costs nothing extra
 do
     for k in pairs(bags) do bags[k] = nil end
@@ -3191,7 +3209,7 @@ do
     local function partSrc(ctx) local _, parts = ns.RecipeCost(user, ctx); for _, pt in ipairs(parts or {}) do if pt.id == 4363 or pt[1] == 4363 then return pt.source or pt[4] end end end
     local function mk(here) return ns.MakeCtx({ faction = "H", now = time(), here = here, known = { [3926] = true } }) end
     local far = ns.TRIP_FAR; ns.TRIP_FAR = 0
-    local before = partSrc(mk("Orgrimmar")) -- without the trip: the player's Hinterlands line
+    local before = partSrc(mk("Orgrimmar")) -- without the trip: the Hinterlands line
     ns.TRIP_FAR = far
     local after = partSrc(mk("Orgrimmar"))
     check(before ~= "vendor" and after ~= "vendor", "Copper Modulator (vendors hold 1-2): crafted or from the auction, even with no trip cost: " .. tostring(before) .. " -> " .. tostring(after))
@@ -3241,7 +3259,7 @@ do
     local function sig() local o = {}; for _, s in ipairs(ns.plan.steps) do o[#o + 1] = s.spell .. "@" .. s.to end; return table.concat(o, " ") end
     local before = sig()
     ns.Recalc()
-    check(sig() == before, "route v2 S7: a learned recipe and new bags don't reshape the frozen plan")
+    check(sig() == before, "a learned recipe and new bags don't reshape the frozen plan")
     ns.recalcWhy = "you asked"; ns.Recalc(); ns.questCache = nil -- Recalculate: a breakpoint, own stock first
     local q = ns.BuildQuest()
     local hit = false
@@ -3251,7 +3269,7 @@ do
     CraftifyCharDB.known[pick] = saveKnown
     for k in pairs(bags) do bags[k] = nil end
 end
--- 59b. the player at Enchanting 76: no "craft a Runed Silver Rod" while its recipe is learnable only at 100 (the stage ends first)
+-- 59b. a player at Enchanting 76: no "craft a Runed Silver Rod" while its recipe is learnable only at 100 (the stage ends first)
 do
     for k in pairs(bags) do bags[k] = nil end
     UnitLevel = function() return 60 end
@@ -3266,7 +3284,7 @@ do
         end
         io.write("   [76] skill " .. sk .. ": stage " .. (q and (q.from .. "-" .. q.to .. " stop " .. tostring(q.stopWhy) .. " " .. tostring(q.stopSpell)) or "none") .. string.char(10))
     end
-    -- the player's route: a Lesser Protection step (needs the Silver Rod, learned at 100) inside the stage from 76
+    -- the route: a Lesser Protection step (needs the Silver Rod, learned at 100) inside the stage from 76
     CraftifyCharDB.known = { [13464] = true }
     GetProfessionInfo = function() return "Enchanting", 0, 76, 150, 0, 0, 333 end
     ns.plan = nil; CraftifyCharDB.route = {}; ns.Select(333); ns.SetTarget(150)
@@ -3333,7 +3351,7 @@ do
         local old = CraftifyDB.scanned[mat]
         CraftifyDB.scanned[mat] = { old and old[1] or 100, time() + 100 }
         ns.Recalc()
-        check(ns.plan.ctx.prefer[spells[2]], "route v2 K7: a single search is no new price version: later steps still kept")
+        check(ns.plan.ctx.prefer[spells[2]], "a single search is no new price version: later steps still kept")
         ns.PricesChanged(); ns.Recalc() -- a finished price check: priceV moves
         check(ns.plan.ctx.prefer[spells[1]] and not ns.plan.ctx.prefer[spells[2]], "new prices: later steps re-planned, the current one kept")
         CraftifyDB.scanned[mat] = old
@@ -3369,7 +3387,7 @@ do
         CraftifyDB.scanned[id] = { 5000000, time() + 100 }
         ns.PricesChanged()
         CraftifyCharDB.route[202] = copy(keep); CraftifyCharDB.route[202].committed = nil -- the free planner, for comparison
-        CraftifyCharDB.route[202].proposal = nil -- (no frozen proposal either: K8 would hold it until a second price check)
+        CraftifyCharDB.route[202].proposal = nil -- (no frozen proposal either: the hysteresis would hold it until a second price check)
         ns.Recalc()
         if stageSpells() ~= before then flipped = stageSpells(); break end
     end
@@ -3503,13 +3521,13 @@ if CP_FIT_OUT then
     ns.SetLang("en")
     out:close()
 end
--- 70. the player, Engineering 79/150: Coarse Blasting Powder is a skill step (79-94) AND the reagent of Coarse Dynamite (94-97).
+-- 70. a player, Engineering 79/150: Coarse Blasting Powder is a skill step (79-94) AND the reagent of Coarse Dynamite (94-97).
 --     One row per recipe per stage: the powder craft row says how many it makes and how many go into the dynamite; no
 --     separate "make 15" row, and no Coarse Stone bought twice for the same powder.
 do
     for k in pairs(bags) do bags[k] = nil end
     GetProfessionInfo = function() return "Engineering", 0, 79, 150, 0, 0, 202 end
-    -- the player's auction that day (stone 1s02, powder 1s18): the clean build's cold-start estimates would buy the powder instead
+    -- the auction prices of that case (stone 1s02, powder 1s18): the clean build's cold-start estimates would buy the powder instead
     local saveScan = CraftifyDB.scanned
     CraftifyDB.scanned = { [2836] = { 102, time() }, [4364] = { 118, time() }, [2589] = { 27, time() } }; ns.PricesChanged()
     CraftifyCharDB.farm = nil; ns.plan = nil; CraftifyCharDB.route = {}; ns.Select(202); ns.SetTarget(150)
@@ -3534,6 +3552,18 @@ do
     check(stone >= 20 and stone <= 24, "Coarse Stone for the powder step only (20 crafts + spare), not 5 more for the dynamite's powder: " .. stone)
     ns.plan = nil; CraftifyCharDB.route = {}; CraftifyCharDB.known[3929], CraftifyCharDB.known[3931] = nil, nil
     CraftifyDB.scanned = saveScan; ns.PricesChanged()
+end
+-- 70b. mining 140/225, next smelt is Gold Bar at 155: no empty "140-140, 0 of 0" stage; the page says mine up to 155
+do
+    CraftifyCharDB.farm = nil; ns.plan = nil; CraftifyCharDB.route = {}; ns.Select(186); ns.SetTarget(225)
+    ns.state.skill, ns.state.max = 140, 225
+    ns.plan.steps = { { spell = 3308, from = 155, to = 170, crafts = 15, mean = 15, net = 0, unit = 0, learn = 0 } }
+    ns.plan.total.gaps = {}; ns.questCache = nil
+    local q = ns.BuildQuest({ skill = 140, max = 225, level = 60, zone = "Orgrimmar", faction = "H", known = {},
+                              have = function() return 0 end, owned = function() return 0 end, inMail = function() return 0 end,
+                              inBags = function() return 0 end })
+    check(q == nil, "mining gap 140-155: no empty stage (" .. tostring(q and (q.from .. "-" .. tostring(q.to))) .. ")")
+    ns.plan = nil; CraftifyCharDB.route = {}
 end
 -- 71. route mode: Budget / Balanced / Fast price your time. One case, three answers: a cheap recipe taught in another
 --     city (Budget: the trip is cheap), the one taught here (Balanced), a dearer orange one with fewer crafts (Fast)
@@ -3600,7 +3630,7 @@ do
     check(ns.QuestText(row):find("same trip", 1, true) ~= nil, "the row says so: " .. ns.QuestText(row))
     CraftifyCharDB.known = saveKnown; ns.plan = nil; CraftifyCharDB.route = {}; ns.RECIPES[later] = nil
 end
--- 75. the player, Engineering 118/119 (his log 04:15): Silver Contact known, Flying Tiger Goggles not. No step that needs
+-- 75. a player, Engineering 118/119: Silver Contact known, Flying Tiger Goggles not. No step that needs
 --     learning for under 5 points: the known recipe tops up those points instead of "learn + 5 Tigerseye for 1 point"
 do
     for k in pairs(bags) do bags[k] = nil end
@@ -3674,10 +3704,13 @@ do
     Auctionator, C_Item.GetItemNameByID, C_Map.GetMapInfo = saveA, saveName, saveMap
     ns.plan = nil; CraftifyCharDB.route = {}
 end
--- 79b. the player: recipes that need a special station (Fermenter, Spinning Wheel, Loom, Tanning Rack...) are avoided; Forever
+-- 79b. recipes that need a special station (Fermenter, Spinning Wheel, Loom, Tanning Rack...) are avoided; Forever
 -- left Tailoring 280+ with nothing else, so there they are the last resort and the quest says where to craft
 do
     local bad, last = {}, nil
+    -- Pattern: Mooncloth Robe is a drop (Dire Maul), never a vendor good: here one is listed at the auction for 4g, the
+    -- only way the 280+ station recipe is reached
+    local savePat = CraftifyDB.scanned[18487]; CraftifyDB.scanned[18487] = { 40000, time() }
     for _, line in ipairs({ 171, 197, 165, 202, 164, 185, 333 }) do
         for _, st in ipairs((ns.LevelPlan(line, 1, 300, ns.Memo(ns.Ctx())))) do
             if ns.STATION[st.spell] then if line == 197 and st.from >= 275 then last = st.spell else bad[#bad + 1] = line .. ":" .. st.spell .. "@" .. st.from end end
@@ -3700,8 +3733,9 @@ do
     check(wheel == 279943 and ns.ToolItems(22902)[1] == wheel and ns.StationWeight(22902, ctx) == 250 and n > 0 and bought == 1,
         "a Spinning Wheel on the auction for 50s: its recipes are planned, the wheel bought once (" .. n .. " steps, " .. bought .. " buys)")
     CraftifyDB.scanned[wheel] = save
+    CraftifyDB.scanned[18487] = savePat
 end
--- 79. limited vendor (review): limited only when every seen vendor sells it limited
+-- 79. limited vendor: limited only when every seen vendor sells it limited
 do
     CraftifyDB.collect = CraftifyDB.collect or {}
     local save = CraftifyDB.collect.vendors
@@ -3715,7 +3749,7 @@ do
     check(ns.Vendor(2447, "H") ~= nil, "a merchant window that sold it unlimited wins over the world data")
     CraftifyDB.collect.vendors = save; ns.LimitedReset()
 end
--- 81. stability rules 8/9/12 (RouteChange.lua): hysteresis with switching cost + 2 recomputes, the offer banner, forced + Undo
+-- 81. stability rules (RouteChange.lua): hysteresis with switching cost + 2 recomputes, the offer banner, forced + Undo
 do
     local saveSG, saveLP = ns.SwitchGain, ns.LevelPlan
     local gain = 100
@@ -3727,18 +3761,18 @@ do
     local held = ns.HoldRoute(prev, B, 10, ctx)
     check(held and held[1].spell == 2385, "hysteresis: a small saving keeps the route on screen")
     gain = 5000
-    -- route v2 K8 / 13.4.5: back-to-back recomputes carry no new evidence; the saving must hold at a later, distinct priceV,
+    -- back-to-back recomputes carry no new evidence; the saving must hold at a later, distinct priceV,
     -- and the waiting challenger is saved (survives /reload)
     CraftifyCharDB.route = CraftifyCharDB.route or {}; CraftifyCharDB.route[197] = nil
     local first, again = ns.HoldRoute(prev, B, 10, ctx), ns.HoldRoute(prev, B, 10, ctx)
     local pend = CraftifyCharDB.route[197] and CraftifyCharDB.route[197].pending
     check(first ~= nil and again ~= nil and pend and pend.shape == "2386-40" and pend.priceV == ns.PlanV()[1],
-        "K8: a real saving waits for a newer price check, 2 recomputes are not enough (pending saved: " .. tostring(pend and pend.shape) .. ")")
+        "a real saving waits for a newer price check, 2 recomputes are not enough (pending saved: " .. tostring(pend and pend.shape) .. ")")
     local sv197 = CraftifyCharDB.route[197]; CraftifyCharDB.route[197] = nil
     local function deep(t) local o = {}; for k, v in pairs(t) do o[k] = type(v) == "table" and deep(v) or v end; return o end
     CraftifyCharDB.route[197] = deep(sv197) -- a /reload: the saved record comes back as a copy
     ns.PricesChanged()
-    check(ns.HoldRoute(prev, B, 10, ctx) == nil and CraftifyCharDB.route[197].pending == nil, "K8: confirmed at a newer priceV after /reload: switch")
+    check(ns.HoldRoute(prev, B, 10, ctx) == nil and CraftifyCharDB.route[197].pending == nil, "confirmed at a newer priceV after /reload: switch")
     check(ns.HoldRoute({ line = 197, from = 70, to = 150, steps = A }, B, 75, ctx) == nil, "a new chapter is a breakpoint: no hold")
     -- the offer inside a commitment: a route 2x cheaper -> [Show changes] [Keep my plan]; kept -> back only at 2x the saving
     ns.LevelPlan = function() return B, {} end
@@ -3753,16 +3787,36 @@ do
     NOW = NOW + 601
     ns.OfferCheck(197, A, 10, ctx, 222, { spells = { 2385 }, from = { 10 }, to = { 40 }, prices = {} })
     check(ns.routeBanner == nil, "a rejected offer stays away unless it saves twice as much")
-    -- 13.4.10 / S6: the rejection is saved (survives a /reload); twice the saving at the same priceV still stays away
+    -- the rejection is saved (survives a /reload); twice the saving at the same priceV still stays away
     local rej = CraftifyCharDB.route[197] and CraftifyCharDB.route[197].offer
-    check(rej and rej.rejected and rej.rejected["2386-40"] and rej.rejected["2386-40"].gain == 5000, "S6: the rejected shape is saved with its gain and priceV")
+    check(rej and rej.rejected and rej.rejected["2386-40"] and rej.rejected["2386-40"].gain == 5000, "the rejected shape is saved with its gain and priceV")
     local svR = CraftifyCharDB.route[197]; CraftifyCharDB.route[197] = deep(svR) -- a /reload
     gain = 10000; NOW = NOW + 601
     ns.OfferCheck(197, A, 10, ctx, 333, { spells = { 2385 }, from = { 10 }, to = { 40 }, prices = {} })
-    check(ns.routeBanner == nil, "S6: after /reload, 2x the saving at the same priceV: still kept away")
+    check(ns.routeBanner == nil, "after /reload, 2x the saving at the same priceV: still kept away")
     ns.PricesChanged(); NOW = NOW + 601
     ns.OfferCheck(197, A, 10, ctx, 444, { spells = { 2385 }, from = { 10 }, to = { 40 }, prices = {} })
     check(ns.routeBanner and ns.routeBanner.kind == "offer", "twice the saving at a newer priceV: offered again")
+    -- back hours later with a newer price check: a saving that pays for the switch is offered, no 2x shock needed
+    CraftifyCharDB.route[197].offer = nil; ns.routeBanner = nil
+    ns.SwitchGain = function() return 5000, 3000, { old = 10000, new = 8000, waste = 0, changed = 1 } end
+    local pvNow = ns.PlanV()[1]
+    local function commitment(t, pv) return { spells = { 2385 }, from = { 10 }, to = { 40 }, prices = {}, t = t, planV = { pv } } end
+    ns.OfferCheck(197, A, 10, ctx, 555, commitment(NOW, pvNow - 1))
+    check(ns.routeBanner == nil, "the same visit: a small saving inside a commitment is not offered")
+    ns.OfferCheck(197, A, 10, ctx, 666, commitment(NOW - 86400, pvNow))
+    check(ns.routeBanner == nil, "a day later with the same prices: not offered")
+    ns.OfferCheck(197, A, 10, ctx, 777, commitment(NOW - 86400, pvNow - 1))
+    check(ns.routeBanner and ns.routeBanner.kind == "offer", "a day later with a newer price check: the cheaper route is offered")
+    -- no banner and prices over a day old: one reminder row on top; fresh prices: none
+    ns.routeBanner = nil
+    local saveAge, saveAA = ns.plan.priceAge, CraftifyDB.auctionatorAt
+    ns.plan.priceAge, CraftifyDB.auctionatorAt = NOW - 2 * 86400, nil
+    local old = {}; ns.RouteBanner(old)
+    ns.plan.priceAge = NOW - 3600
+    local fresh = {}; ns.RouteBanner(fresh)
+    check(#old == 1 and old[1].text:find("may have changed", 1, true) and #fresh == 0, "old prices: a reminder to check them; fresh prices: none")
+    ns.plan.priceAge, CraftifyDB.auctionatorAt = saveAge, saveAA
     ns.SwitchGain, ns.LevelPlan = saveSG, saveLP
     -- forced: a committed recipe vanished -> [OK] [Undo 60 s] with diff marks; Undo pins the old steps
     ns.routeBanner = nil
@@ -3801,7 +3855,7 @@ do
     check(n >= 10 and #bad == 0, "all " .. n .. " checkboxes toggle and toggle back (stuck: " .. table.concat(bad, ",") .. ")")
     check(maxRight <= S._w - 16, "every control inside the window: right edge " .. maxRight .. " of " .. tostring(S._w))
     S:Hide(); CraftifyDB.npcPlates = nil
-    -- QA #11: the About line names the clean-room sources, in every language
+    -- the About line names the clean-room sources, in every language
     local about = "The cheapest way to level a profession, today's best orders and fishing. Information only: it never buys, crafts or posts for you. Data: the game, VMaNGOS (GPL-2.0), LibCrafts (MIT) and your auction checks."
     local okL = true
     for _, lang in ipairs({ "ru", "ua" }) do ns.SetLang(lang); local t = ns.Tr(about); okL = okL and t ~= about and t:find("VMaNGOS (GPL-2.0), LibCrafts (MIT)", 1, true) ~= nil and not t:find("Tracker", 1, true) end
@@ -3809,7 +3863,7 @@ do
     local src = io.open("Craftify/Settings.lua"):read("*a")
     check(okL and src:find(about, 1, true) and not src:find("Tracker", 1, true), "About: the game + VMaNGOS (GPL-2.0), LibCrafts (MIT), EN/RU/UA")
 end
--- T6: a font per language, the panel re-skinned live, RU keeps a Cyrillic-capable file, the choice saved per language
+-- a font per language, the panel re-skinned live, RU keeps a Cyrillic-capable file, the choice saved per language
 do
     local S, keepF = ns.Panel.settings, CraftifyDB.font
     CraftifyDB.font = nil
@@ -3850,7 +3904,7 @@ do
     check(j.soldVendor == ns.ITEMS[prod][2] * 2, "vendor sale of a Tailoring product counted: " .. tostring(j.soldVendor))
     ns.LedgerOnUse(0, 1); runTimers()
     check(j.soldVendor == ns.ITEMS[prod][2] * 2, "no purse rise: nothing counted")
-    -- QA: the client empties the slot before the post-hook reads it: the bags read at MERCHANT_SHOW decide
+    -- the client empties the slot before the post-hook reads it: the bags read at MERCHANT_SHOW decide
     local saveN = C_Container.GetContainerNumSlots
     C_Container.GetContainerNumSlots = function(b) return b == 0 and 3 or 0 end
     C_Container.GetContainerItemInfo = function(b, s) return b == 0 and s == 2 and { itemID = prod, stackCount = 3 } or nil end
@@ -3860,12 +3914,12 @@ do
     check(j.soldVendor == ns.ITEMS[prod][2] * 5, "vendor sale read from the bags before the slot emptied: " .. tostring(j.soldVendor))
     ns.LedgerOnUse(0, 2); purse = purse + 1; runTimers()
     check(j.soldVendor == ns.ITEMS[prod][2] * 5, "a second click on the emptied slot books nothing")
-    -- QA L2: selling crafts and buying thread in one visit: both booked, neither cancels the other
+    -- selling crafts and buying thread in one visit: both booked, neither cancels the other
     C_Container.GetContainerItemInfo = function() return { itemID = prod, stackCount = 1 } end
     local ven0 = j.vendor or 0
     ns.LedgerOnUse(0, 1); ns.SpendConfirm(197, "vendor", 40, 2320, 4); purse = purse + ns.ITEMS[prod][2] - 40; runTimers()
     check(j.soldVendor == ns.ITEMS[prod][2] * 6 and (j.vendor or 0) == ven0 + 40, "sale + buy in one burst: both booked")
-    -- QA / L3: the account mirror follows spend too
+    -- the account mirror follows spend too
     CraftifyDB.ledger = nil
     ns.JourneySpend(197, "ah", 700, 4306, 1)
     local mine; for _, chars in pairs(CraftifyDB.ledger or {}) do mine = chars[197] end
@@ -3876,7 +3930,7 @@ do
     GetInboxInvoiceInfo = function() return "seller", ns.ITEMS[prod][1] end
     ns.LedgerOnTakeMoney(1); purse = purse + 3000; runTimers()
     check(j.soldAH == 3000, "auction sale from the mail invoice: " .. tostring(j.soldAH))
-    -- QA: an invoice for an item the client hadn't cached (our English name stored): a later miss rebuilds the names
+    -- an invoice for an item the client hadn't cached (our English name stored): a later miss rebuilds the names
     local saveGN, saveGT, gt = C_Item.GetItemNameByID, GetTime, (GetTime and GetTime() or 0)
     GetTime = function() return gt end
     C_Item.GetItemNameByID = function(id) return id == prod and "Изделие" or nil end
@@ -3975,7 +4029,7 @@ do
     print = savePrint
     check(picked == nil and ns.pendingRecipe == nil and said and said:find("click the row again", 1, true), "after the window opens: never selected from a timer (blocked action), one hint line")
     check(not O:IsShown(), "the window opened: the cover is gone (a 2nd click would close it again)")
-    -- QA: the cover never outlives its row: panel hidden, scrolled or re-laid out
+    -- the cover never outlives its row: panel hidden, scrolled or re-laid out
     local P = ns.Panel
     ns.ProfHover(row, { kind = "craft", spell = spell }); P:Show(); P:Hide()
     check(not O:IsShown(), "panel closed: the cover hides")
@@ -4021,7 +4075,7 @@ do
     CraftifyDB.minimap = false; ns.MinimapRefresh(); check(not b:IsShown(), "Settings switch hides it")
     CraftifyDB.minimap, CraftifyDB.minimapAngle = nil, nil
 end
--- 82. review #13: the NPC by creature ID (a Russian client names them in Russian), trainer ranks by requirement
+-- 82. the NPC by creature ID (a Russian client names them in Russian), trainer ranks by requirement
 do
     local id, p = next(ns.NPC_PLACES)
     local saveG, saveN, saveP, saveS, saveL = UnitGUID, UnitName, UnitIsPlayer, GetTrainerServiceSkillReq, GetTrainerServiceLevelReq
@@ -4169,13 +4223,13 @@ do
     CraftifyCharDB.achTrips = { { t = NOW - 40, z = 1446, spent = true } }
     ns.OnQuestDone({ line = 197, from = 200, to = 225, spent = 100, estimate = 200 })
     check(CraftifyDB.ach.onetrip and not CraftifyDB.ach.nodetour and not CraftifyDB.ach.bythebook, "stage with one Tanaris trip (bought there) and a replan: One Trip only")
-    -- QA: an old purse-delta record (negative spend) at 300 proves nothing about the money
+    -- an old purse-delta record (negative spend) at 300 proves nothing about the money
     CraftifyCharDB.quest[185] = { t = NOW - 100, from = 225, to = 300 }
     ns.OnQuestDone({ line = 185, from = 225, to = 300, spent = -201191, estimate = 5000 })
     ns.OnQuestDone({ line = 185, from = 290, to = 300, estimate = 5000 }) -- spend unknown
     check(not CraftifyDB.ach.nocopper, "negative / unknown stage spend never unlocks Not a Copper Wasted")
     NOW = NOW + 1000
-    -- QA: a step finishing at a skill-up, a "kept" hysteresis note, a target click and a refused offer are not replans
+    -- a step finishing at a skill-up, a "kept" hysteresis note, a target click and a refused offer are not replans
     CraftifyDB.log[#CraftifyDB.log + 1] = { k = "route", line = 197, t = NOW - 60, why = "skill 280", old = "8782-280 8804-300", new = "8804-300" }
     CraftifyDB.log[#CraftifyDB.log + 1] = { k = "route", line = 197, t = NOW - 55, why = "hysteresis", rule = "hysteresis: kept (gain under switching cost)", new = "x" }
     CraftifyDB.log[#CraftifyDB.log + 1] = { k = "route", line = 197, t = NOW - 52, why = "target changed", old = "8804-300", new = "8804-290" }
@@ -4217,24 +4271,24 @@ do
     CraftifyCharDB.quest, CraftifyCharDB.achTrips, CraftifyCharDB.achZone, CraftifyCharDB.achPlan = saveQuest, saveTrips, saveZone, savePlan
     CraftifyDB.ach, CraftifyDB.achToasts, CraftifyDB.achChan, CraftifyDB.achWhisper, CraftifyDB.announce = nil, nil, nil, nil, nil
 end
--- 88. simulation QA ports: S9 damaged commitment, S11 skill below the commitment, S12 other professions keep theirs,
---     S10 each profession's own last plan, F9b keep making while you hold the raw, F4b paced makes
+-- 88. cases ported from the simulation: a damaged commitment, skill below the commitment, other professions keep theirs,
+--     each profession's own last plan, keep making while you hold the raw, paced makes
 do
     ns.Select(197)
     local saveRoute, st = CraftifyCharDB.route, ns.state
     CraftifyCharDB.route = { [197] = { committed = { v = ns.COMMIT_V, at = 1, ["until"] = 300, spells = { 2385, 2386 }, from = { 1 }, to = {} } } }
-    check(ns.CommitLeft() == nil and CraftifyCharDB.route[197].committed == nil, "S9: a damaged commitment is dropped, not crashed on")
+    check(ns.CommitLeft() == nil and CraftifyCharDB.route[197].committed == nil, "a damaged commitment is dropped, not crashed on")
     CraftifyCharDB.route = { [197] = { committed = { v = ns.COMMIT_V, at = st.skill + 50, ["until"] = 300, spells = { 2385 }, from = { 1 }, to = { 300 } } } }
-    check(ns.CommitLeft() == nil and CraftifyCharDB.route[197].committed == nil, "S11: skill below where the commitment began (unlearned and back): dropped")
+    check(ns.CommitLeft() == nil and CraftifyCharDB.route[197].committed == nil, "skill below where the commitment began (unlearned and back): dropped")
     local keep = { v = ns.COMMIT_V, at = 120, ["until"] = 150, spells = { 3946 }, from = { 120 }, to = { 150 } }
     CraftifyCharDB.route = { [197] = { committed = {} }, [202] = { committed = keep, spells = { 3946 }, first = { 3946, 140 } } }
     ns.ResetRoutes(197)
     check(CraftifyCharDB.route[197] == nil and CraftifyCharDB.route[202].committed == keep and CraftifyCharDB.route[202].spells == nil,
-        "S12: a new rule re-plans this profession; another keeps its commitment, loses only its free picks")
+        "a new rule re-plans this profession; another keeps its commitment, loses only its free picks")
     CraftifyCharDB.route = saveRoute
     ns.Recalc()
-    check(ns.planOf and ns.planOf[197] == ns.plan, "S10: each profession keeps its own last plan")
-    -- F9b: bolts memorised as "make" and the cloth in your bags: still made when a scan makes bolts cheaper to buy
+    check(ns.planOf and ns.planOf[197] == ns.plan, "each profession keeps its own last plan")
+    -- bolts memorised as "make" and the cloth in your bags: still made when a scan makes bolts cheaper to buy
     local recipe, bolt, raw
     for _, r in pairs(ns.RECIPES) do
         if r[1] == 197 and not bolt then
@@ -4249,7 +4303,7 @@ do
             local _, parts = ns.RecipeCost(recipe, c)
             for _, p in ipairs(parts) do if p.id == 2996 then return p.source end end
         end
-        check(src(true) == "craft" and src(false) ~= "craft", "F9b: holding the cloth keeps making bolts; without it the cheaper buy wins (" .. tostring(src(true)) .. "/" .. tostring(src(false)) .. ")")
+        check(src(true) == "craft" and src(false) ~= "craft", "holding the cloth keeps making bolts; without it the cheaper buy wins (" .. tostring(src(true)) .. "/" .. tostring(src(false)) .. ")")
     end
 end
 -- 89. logbook: step start/end entries, off-plan crafts and buys, price paid vs the plan's, skill counts learned, cap
@@ -4395,6 +4449,19 @@ do
     check(mine and mine[18560] and mine[18560].t == now + 4 * 86400 - 10 and mine.name == "Main", "cooldown timer: stored from the client as an expiry time, per character")
     local line = ns.CooldownLine()
     check(line == "Arcanite Bar in 1d 4h (Alt)  ·  Mooncloth in 3d 23h (Main)", "cooldown line: soonest first, every character: " .. tostring(line))
+    do -- a dropped profession loses its timer, but not while the game has no profession data yet (login)
+        local saveGPc, saveSkill, saveKnownC = GetProfessions, ns.Skill, CraftifyCharDB.known
+        ns.Skill, CraftifyCharDB.known = function() return 0 end, {}
+        GetProfessions = function() return nil end
+        ns.CooldownScan()
+        local kept = CraftifyDB.cooldowns["Main-Realm"][18560] ~= nil
+        GetProfessions = function() return 1, 2 end
+        ns.CooldownScan()
+        local gone = CraftifyDB.cooldowns["Main-Realm"][18560] == nil
+        GetProfessions, ns.Skill, CraftifyCharDB.known = saveGPc, saveSkill, saveKnownC
+        ns.CooldownScan(18560) -- back for the checks below
+        check(kept and gone, "cooldown timers: kept while no profession data is in, dropped with the profession")
+    end
     now = now + 86400 + 4 * 3600
     ns.CooldownTick(); ns.CooldownTick()
     check(#said == 1 and said[1]:find("Arcanite Bar (Alt)", 1, true) and ns.CooldownLine():find("Arcanite Bar ready (Alt)", 1, true), "cooldown ready: one chat line, said once: " .. tostring(said[1]))
@@ -4461,7 +4528,7 @@ do
     CraftifyCharDB.known, CraftifyDB.scanned, CraftifyDB.cooldowns, CraftifyDB.cdRemind = saveKnown, saveScan, saveCD, saveRemind
     ns.PricesChanged(); ns.questCache = nil
 end
--- 91b. the player at Alchemy 300/300: the route is done, the Quest tab shows "Profession mastered" with the transmute unlocks
+-- 91b. a player at Alchemy 300/300: the route is done, the Quest tab shows "Profession mastered" with the transmute unlocks
 --      (Recipe: Transmute Arcanite from Alchemist Pestlezugg), the Philosopher's Stone recipe and reagents, then the timer
 --      once Arcanite is known and on cooldown; the tracker carries it; Leveling points to it
 do
@@ -4504,7 +4571,7 @@ do
     GetProfessionInfo, UnitName, GetRealmName, CraftifyCharDB.known, CraftifyDB.cooldowns, ns.Have, CraftifyCharDB.track = saveGP, saveUN, saveRN, saveKnown, saveCD, saveHave, saveTrack
     ns.questCache = nil
 end
--- 92. the player's Alchemy 75 run: (a) a trainer whose complete list lacks a recipe isn't sent to for it (ranks keep the old rule);
+-- 92. a player at Alchemy 75: (a) a trainer whose complete list lacks a recipe isn't sent to for it (ranks keep the old rule);
 --     (b) a learn row above your skill sits by its craft row, "from skill N", never the current row; (c) a step passed with
 --     other recipes shows as skipped, its learn row "not needed"; (d) kept-for-later rows have their own folded section
 do
@@ -4517,15 +4584,35 @@ do
     local w1 = who()
     CraftifyDB.trainerSaw[3347] = { spells = { [1244645] = true }, ranks = {}, line = 171, skill = 90, avail = true, unavail = false }
     local w2 = who()
-    CraftifyDB.trainerSaw[11046] = { spells = {}, ranks = {}, line = 171, skill = 60, avail = true, unavail = false } -- seen below its skill: no proof
+    CraftifyDB.trainerSaw[11046] = { spells = {}, ranks = {}, line = 171, skill = 50, avail = true, unavail = false } -- seen below its skill: no proof
     CraftifyDB.trainerSaw[3347] = nil
     local w3 = who()
-    check(before == 11046 and w1 == 3347 and w2 == 3347 and w3 == 11046, "trainer per recipe: Whuut's complete list lacks it -> Yelmak; seen teaching it -> Yelmak; seen below its skill -> no proof ("
+    check(before == 11046 and w1 == 3347 and w2 == 3347 and w3 == 11046, "trainer per recipe: Whuut's complete list (another character's) lacks it -> Yelmak first; seen teaching it -> Yelmak; seen below its skill -> no proof ("
         .. tostring(before) .. ", " .. tostring(w1) .. ", " .. tostring(w2) .. ", " .. tostring(w3) .. ")")
+    -- every Horde trainer of Troll's Blood Elixir "lacks" it (an alt who knew it saw their lists): still one to send you to
+    CraftifyDB.trainerSaw = { [4611] = { spells = {}, ranks = {}, line = 171, skill = 225, avail = true, unavail = true },
+                              [1386] = { spells = {}, ranks = {}, line = 171, skill = 300, avail = true, unavail = true } }
+    local all = ns.NearestTrainers(171, 180, 3, 3451)
+    check(#all > 0, "all trainers 'lack' a recipe (account-wide lists from an alt who knew it): they stay listed, never a dead click")
+    -- the same lists seen by YOU: proof, no fallback; a recipe with a recipe item moves to it (Elixir of Lesser Fortitude 3450)
+    local saveGuid = UnitGUID; UnitGUID = function(u) return u == "player" and "Player-1-ME" or nil end
+    local fort = ns.RECIPES[3450]; local fortHow = { fort[8], fort[9] }
+    CraftifyDB.trainerSaw = {}
+    for _, t in ipairs(ns.TRAINERS[171]) do
+        CraftifyDB.trainerSaw[t[7]] = { spells = {}, ranks = {}, line = 171, skill = 225, avail = true, unavail = true, who = "Player-1-ME" }
+    end
+    local mine = ns.NearestTrainers(171, fort[4], 3, 3450)
+    local gone = ns.TrainerGone(3450, fort, "H")
+    ns.ApplyTrainerGone()
+    check(#mine == 0 and gone and fort[8] == "i" and fort[9] == 3830, "every trainer seen by you without it: no trainer, and it's learned from Recipe: Elixir of Lesser Fortitude (" .. tostring(#mine) .. ", " .. tostring(fort[8]) .. ")")
+    fort[8], fort[9] = fortHow[1], fortHow[2]
+    local tb = ns.RECIPES[3451]
+    check(tb[8] == "i" and tb[9] == 3831, "Troll's Blood Elixir is a recipe item on Forever, not a trainer recipe")
+    UnitGUID = saveGuid
     CraftifyDB.trainerSaw = nil; ns.HereZone = saveHZ
     -- (b) Alchemy 75: Elixir of Minor Fortitude 75-85, then Lesser Discolored Healing Potion 85-90 (orange 55, the trainer wants 85)
     GetProfessionInfo = function() return "Alchemy", 0, 75, 150, 0, 0, 171 end
-    -- clean data: the potion's source isn't collected yet ("?"); the player's case as he saw it: a trainer recipe, orange 55,
+    -- clean data: the potion's source isn't collected yet ("?"); the case as seen in game: a trainer recipe, orange 55,
     -- the trainer asks 85 (the requirement a source row carries), 90c
     local potR = ns.RECIPES[1244645]; local saveHow, saveSrc = { potR[4], potR[8], potR[9] }, ns.Sources[1244645]
     potR[4], potR[8], potR[9] = 55, "t", 90; ns.Sources[1244645] = { r = 85 }
@@ -4596,7 +4683,7 @@ do
     GetProfessionInfo, CraftifyCharDB.known, CraftifyCharDB.route, CraftifyCharDB.quest, CraftifyDB.trainerSaw = saveGP, saveKnown, saveRoute, saveQuest, saveSaw
     ns.questCache = nil
 end
--- 93. the player at Doctor Herbert Halsey (Undercity, Alchemy 131/225): his open list has Fire Oil -> the learn row's teacher is
+-- 93. a player at Doctor Herbert Halsey (Undercity, Alchemy 131/225): his open list has Fire Oil -> the learn row's teacher is
 --     him at once ("Learn Fire Oil here"), the next plan prefers him (trainerSaw); a collected trainer position wins over data
 do
     local saveSaw, saveGP, saveKnown, saveRoute, saveQuest, saveHZ, saveF = CraftifyDB.trainerSaw, GetProfessionInfo, CraftifyCharDB.known, CraftifyCharDB.route, CraftifyCharDB.quest, ns.HereZone, ns.Faction
@@ -4809,7 +4896,7 @@ do
     ns.PricesChanged(); ns.questCache = nil
 end
 -- 97. Create All:
---     P1 the auction's Solid Stone is bought for the current step only; P2 with more stone in the bags, the craft row
+--     (a) the auction's Solid Stone is bought for the current step only; (b) with more stone in the bags, the craft row
 --     says "Create N — not Create All (the rest is for Solid Grinding Stone)"
 do
     local saveGP, saveKnown, saveRoute, saveQuest = GetProfessionInfo, CraftifyCharDB.known, CraftifyCharDB.route, CraftifyCharDB.quest
@@ -4832,7 +4919,7 @@ do
     local saveMode = CraftifyDB.routeMode
     local row = stoneRow("budget")
     check(row and row.kind == "ah" and row.need == step1 and step1 < whole,
-        string.format("P1 Budget: Solid Stone (%s) bought for the current step only: %s (step %s, stage %s)", row and row.kind or "-", row and row.need or "-", tostring(step1), tostring(whole)))
+        string.format("Solid Stone (%s) bought for the current step only: %s (step %s, stage %s)", row and row.kind or "-", row and row.need or "-", tostring(step1), tostring(whole)))
     row = stoneRow(nil)
     check(row and row.need == whole, "Balanced (default): one trip, the whole stage: " .. tostring(row and row.need) .. " = " .. tostring(whole))
     row = stoneRow("fast")
@@ -4854,17 +4941,17 @@ do
     for _, o in ipairs(q.objectives) do if o.kind == "craft" and o.spell == 9918 then craft = o end end
     local txt = craft and ns.QuestText(craft) or ""
     check(craft and craft.createN and craft.createN < 300 and not craft.createAll and craft.restFor == 9920 and txt:find("Create " .. craft.createN .. " — not Create All (the rest is for", 1, true),
-        "P2: 300 stone in the bags -> " .. txt)
+        "300 stone in the bags -> " .. txt)
     q = ns.BuildQuest(me(craft.createN))
     for _, o in ipairs(q.objectives) do if o.kind == "craft" and o.spell == 9918 then craft = o end end
-    check(craft.createAll and not ns.QuestText(craft):find("Create All", 1, true), "P2: just enough in the bags -> no hint")
-    -- route v2 step 6 (U3): Create All crafts from the bags only; 300 more in the bank don't make it unsafe, 300 in the bags do
+    check(craft.createAll and not ns.QuestText(craft):find("Create All", 1, true), "just enough in the bags -> no hint")
+    -- Create All crafts from the bags only; 300 more in the bank don't make it unsafe, 300 in the bags do
     local nOk = craft.createN
     local function meBank(inB, bank) local m = me(inB); m.have = function(id) return id == 7912 and inB + bank or 0 end; m.owned = m.have; return m end
     for _, o in ipairs(ns.BuildQuest(meBank(nOk, 300)).objectives) do if o.kind == "craft" and o.spell == 9918 then craft = o end end
-    check(craft.createAll, "U3: just enough in the bags + 300 in the bank -> Create All is safe (the bank isn't crafted from)")
+    check(craft.createAll, "just enough in the bags + 300 in the bank -> Create All is safe (the bank isn't crafted from)")
     for _, o in ipairs(ns.BuildQuest(meBank(300, 0)).objectives) do if o.kind == "craft" and o.spell == 9918 then craft = o end end
-    check(not craft.createAll and craft.restFor == 9920, "U3 / O2: 300 in the bags, shared with a later step -> Create N")
+    check(not craft.createAll and craft.restFor == 9920, "300 in the bags, shared with a later step -> Create N")
     for _, lang in ipairs({ "en", "ru", "ua", "de", "fr", "es", "pt" }) do
         ns.SetLang(lang)
         local p = CreateFrame("Frame"):CreateFontString()
@@ -4876,7 +4963,7 @@ do
     ns.questCache = nil
 end
 -- 98. trip bundles: Artisan only at Rogvar (Swamp of Sorrows). (1) at Rogvar the list
--- names the route recipes he teaches (Elixir of Greater Agility, skill 240) - the player found them in the trainer window
+-- names the route recipes he teaches (Elixir of Greater Agility, skill 240) - found in the trainer window
 --     himself; (2) leaving town, the list buys everything the trip's steps need - Kor'geld's Recipe: Elixir of Superior
 --     Defense was asked for at 256 in Swamp of Sorrows, a flight back; (3) in Swamp of Sorrows the planner counts that
 --     flight and keeps to what's taught or sold there
@@ -5346,8 +5433,8 @@ do
     CraftifyDB.minimap = nil; ns.MinimapRefresh(); P:Hide(); P.settings:Hide(); ns.Select(197); runTimers()
     print, ProfessionsFrame = savePrint, sPF -- after the timers: the profession hook retries ran without a window
 end
--- 100. buying at a merchant
--- : BulkBuy = one stack (money, stock, batches), our box counts "Bought 20 of 100" across clicks,
+-- 100. buying at a merchant:
+-- BulkBuy = one stack (money, stock, batches), our box counts "Bought 20 of 100" across clicks,
 --      a refused stack goes back into the box, a quest vendor row only fills the box
 do
     local saved = { MerchantFrame, GetMerchantItemID, GetMerchantNumItems, GetMerchantItemInfo, C_MerchantFrame, GetMerchantItemMaxStack, BuyMerchantItem, GetMoney, StackSplitFrame, print, ERR_INV_FULL }
@@ -5369,16 +5456,16 @@ do
     ERR_INV_FULL = "Inventory is full."
     local function run(idx, total) calls = {}; local n, st, why = ns.BulkBuy(idx, total); runTimers(); return table.concat(calls, ","), n, why end
     local c, n = run(1, 100)
-    check(c == "20" and n == 20, "D1: one BulkBuy of 100 at max stack 20 buys one stack of 20, nothing more after the timers (" .. c .. ")")
-    check(run(1, 7) == "7" and run(2, 12) == "15" and run(2, 42) == "20", "D1: one stack each: 7 -> 7; batches of 5 (stack 22 -> 20): 12 -> 15, 42 -> 20")
+    check(c == "20" and n == 20, "one BulkBuy of 100 at max stack 20 buys one stack of 20, nothing more after the timers (" .. c .. ")")
+    check(run(1, 7) == "7" and run(2, 12) == "15" and run(2, 42) == "20", "one stack each: 7 -> 7; batches of 5 (stack 22 -> 20): 12 -> 15, 42 -> 20")
     purse = 25 * 7
-    check(run(1, 100) == "7", "D1: the purse covers 7: buys 7")
+    check(run(1, 100) == "7", "the purse covers 7: buys 7")
     purse = 0
     local c0, n0, why0 = run(1, 100)
-    check(c0 == "" and n0 == 0 and why0 == "money", "D1: no money: nothing bought, why = money")
+    check(c0 == "" and n0 == 0 and why0 == "money", "no money: nothing bought, why = money")
     purse = 1000000; goods[1].avail = 0
     local c1, n1, why1 = run(1, 100)
-    check(c1 == "" and n1 == 0 and why1 == "stock", "D1: vendor out of stock: nothing bought, why = stock")
+    check(c1 == "" and n1 == 0 and why1 == "stock", "vendor out of stock: nothing bought, why = stock")
     goods[1].avail = -1
     -- our box under Blizzard's split box: merchant items only; each Buy click = one stack, the rest stays in the box
     StackSplitFrame = frame()
@@ -5408,9 +5495,9 @@ do
     -- a quest vendor row: the click only fills the box with the missing 38 (50 needed, 12 owned); Buy then buys one stack
     calls = {}
     ns.QuestAct({ kind = "vendor", id = 2678, need = 50, got = 12, npc = {} })(); runTimers()
-    check(#calls == 0 and B:IsShown() and B.idx == 1 and B.edit:GetText() == "38", "D1: quest vendor row at the merchant: fills 38 into the box, buys nothing")
+    check(#calls == 0 and B:IsShown() and B.idx == 1 and B.edit:GetText() == "38", "quest vendor row at the merchant: fills 38 into the box, buys nothing")
     click()
-    check(table.concat(calls, ",") == "20" and B.status:GetText():find("Bought 20 of 38", 1, true) and B.status:GetText():find("next 18", 1, true), "D1: then Buy = 20, 'next 18'")
+    check(table.concat(calls, ",") == "20" and B.status:GetText():find("Bought 20 of 38", 1, true) and B.status:GetText():find("next 18", 1, true), "then Buy = 20, 'next 18'")
     calls = {}; B:Hide()
     ns.QuestAct({ kind = "vendor", id = 4291, need = 5, got = 0, npc = {} })(); ns.QuestAct({ kind = "vendor", id = 2678, need = 5, got = 5, done = true, npc = {} })(); runTimers()
     check(#calls == 0 and not B:IsShown(), "a row this merchant doesn't sell, or a done row: no box, nothing bought")
@@ -5459,8 +5546,8 @@ do
     sc[2408], sc[2312], sc[4248] = old[1], old[2], old[3]
     CraftifyCharDB.known = savedKnown; CraftifyCharDB.route = {}; CraftifyDB.sellMode = savedSell; ns.PricesChanged()
 end
--- 102. the player's D2: a fresh install loads with no mode stored (Balanced values until
---      its first plan picks by the purse, ns.PurseDefault, test 110 U12); someone who already used Craftify keeps Balanced
+-- 102. a fresh install loads with no mode stored (Balanced values until
+--      its first plan picks by the purse, ns.PurseDefault, test 110); someone who already used Craftify keeps Balanced
 do
     local saved = CraftifyDB
     CraftifyDB = {}; fire("ADDON_LOADED", "Craftify")
@@ -5468,7 +5555,7 @@ do
     CraftifyDB = { welcomed = true }; fire("ADDON_LOADED", "Craftify")
     local old = CraftifyDB.routeMode
     CraftifyDB = saved; ns.ApplyRouteMode(CraftifyDB.routeMode)
-    check(fresh == nil and freshTV == ns.ROUTE_MODES.balanced[1] and old == "balanced", "route mode default (D2): fresh " .. tostring(fresh) .. ", existing " .. tostring(old))
+    check(fresh == nil and freshTV == ns.ROUTE_MODES.balanced[1] and old == "balanced", "route mode default: fresh " .. tostring(fresh) .. ", existing " .. tostring(old))
     -- an update (new files, same saved variables): load keeps the user's settings, tour state and mode as they were
     local saved2, char2 = CraftifyDB, CraftifyCharDB
     CraftifyDB = { welcomed = true, onboarded = true, routeMode = "fast", theme = "x", scanVer = 2, scanned = { [2589] = { 10, time() } } }
@@ -5488,14 +5575,14 @@ do
         C_AddOns, StaticPopupDialogs, StaticPopup_Show = sA, sD, sS
     end
 end
--- 103. T5: Pattern: Azure Silk Cloak is sold only at Hammerfall (Arathi). Each mode
+-- 103. Pattern: Azure Silk Cloak is sold only at Hammerfall (Arathi). Each mode
 --      either skips it, or goes once: the stage's shopping in Orgrimmar first, then one trip (the Expert rank in Undercity,
 --      never Winterspring), learn and craft after it, back to Undercity
 do
     for k in pairs(bags) do bags[k] = nil end
     local saveKnown, saveMode, saveLevel, saveMap = CraftifyCharDB.known, CraftifyDB.routeMode, UnitLevel, C_Map.GetBestMapForUnit
     UnitLevel = function() return 40 end
-    C_Map.GetBestMapForUnit = function() return ns.ZONE_MAP["Orgrimmar"] end -- the tester stands in Orgrimmar
+    C_Map.GetBestMapForUnit = function() return ns.ZONE_MAP["Orgrimmar"] end -- the character stands in Orgrimmar
     local went = {}
     for _, mode in ipairs({ "budget", "balanced", "fast" }) do
         CraftifyDB.routeMode = mode; ns.ApplyRouteMode(mode)
@@ -5522,11 +5609,11 @@ do
                 string.format("%s: Hammerfall on one trip - buy here (last %d), travel (first %d), craft (%d); back to %s", mode, lastHome, firstAway, firstCraft, tostring(q.trip and q.trip.back)))
         end
     end
-    io.write("   [T5] modes that go to Hammerfall: " .. (went[1] and table.concat(went, ", ") or "none") .. string.char(10))
+    io.write("   modes that go to Hammerfall: " .. (went[1] and table.concat(went, ", ") or "none") .. string.char(10))
     CraftifyDB.routeMode = saveMode; ns.ApplyRouteMode(saveMode); CraftifyCharDB.known = saveKnown; UnitLevel = saveLevel; C_Map.GetBestMapForUnit = saveMap
     CraftifyCharDB.route = {}; ns.plan = nil
 end
--- 103b. T5: one far trip covers its neighbours (Hillsbrad + Arathi), and a far pattern costs its real trip: after the
+-- 103b. one far trip covers its neighbours (Hillsbrad + Arathi), and a far pattern costs its real trip: after the
 --       Hillsbrad trip the Arathi pattern rides along; alone, a recipe taught here wins over it
 do
     local saveR, saveVM, saveNP = ns.RECIPES, ns.VENDOR_MATS, ns.NPC_PLACES
@@ -5552,7 +5639,7 @@ do
     check(alone == 990023 and after == 990022, "Arathi pattern: alone a real trip (" .. a1 .. "), after the Hillsbrad trip on the way (" .. a2 .. ")")
     ns.VENDOR_MATS, ns.NPC_PLACES = saveVM, saveNP
 end
--- 104. T4: Engineering from Orgrimmar on Fast stays in the city: every route recipe is taught or sold in Orgrimmar (or the
+-- 104. Engineering from Orgrimmar on Fast stays in the city: every route recipe is taught or sold in Orgrimmar (or the
 --      auction), except at the one zone the Artisan rank needs anyway (Tanaris); a far trainer is a far trip on Fast
 do
     local saveMode, saveMap, saveKnown = CraftifyDB.routeMode, C_Map.GetBestMapForUnit, CraftifyCharDB.known
@@ -5575,7 +5662,7 @@ do
     end
     local zs = {}
     for z, sp in pairs(away) do zs[#zs + 1] = z .. ":" .. sp end
-    -- clean data: Forever's own 289-300 recipes have no known source yet ("?" until the recipe-source collector, 0.3), so
+    -- clean data: Forever's own 289-300 recipes have no known source yet ("?" until the recipe-source collector), so
     -- the last points need Winterspring's schematic; anything else away is a regression
     local okZ = true
     for z in pairs(away) do okZ = okZ and (z == "Tanaris" or z == "Winterspring") end
@@ -5583,7 +5670,7 @@ do
     CraftifyDB.routeMode = saveMode; ns.ApplyRouteMode(saveMode); C_Map.GetBestMapForUnit = saveMap; CraftifyCharDB.known = saveKnown
     CraftifyCharDB.route = {}; ns.plan = nil
 end
--- 105. route v2 steps 11/12/15/20 (writs and crates): crate bundles parsed from the crate's text and priced, the cheapest
+-- 105. writs and crates: crate bundles parsed from the crate's text and priced, the cheapest
 -- marked; one fixture per writ state; "craft it myself" -> Purchases "Orders" apart from the route; an order's purchase
 -- never commits or re-plans
 do
@@ -5732,7 +5819,7 @@ do
     ns.PendingBuy(id, 5, 0, ns.RouteNeed(id) > 0 and 197 or nil, time()); ns.OnBought()
     check(commits == 0 and recalcs == 0, "an order's purchase: no commit, no re-plan (item " .. id .. ", route keeps " .. ns.RouteNeed(id) .. ")")
     local other
-    -- route v2 S2: only this stage's net need commits (ns.StageNet); a later stage's material is no commit
+    -- only this stage's net need commits (ns.StageNet); a later stage's material is no commit
     local later
     for rid in pairs(routeIds) do
         if rid ~= id and not ns.OrderBuy(rid, 0) then
@@ -5740,7 +5827,7 @@ do
         end
     end
     if later then ns.PendingBuy(later, 1, 0, 197, time()); ns.OnBought() end
-    check(commits == 0, "route v2 S2: a later stage's material (" .. tostring(later) .. ") bought: no commit")
+    check(commits == 0, "a later stage's material (" .. tostring(later) .. ") bought: no commit")
     recalcs = 0
     ns.PendingBuy(other, 1, 0, 197, time()); ns.OnBought()
     check(commits == 1 and recalcs == 1, "a material of this stage bought: the route commits and re-plans as before")
@@ -5930,7 +6017,7 @@ do
                     "UseAction", "TargetUnit", "RunMacroText", "RunMacro", "ClearOverrideBindings", "SetOverrideBinding", "SetOverrideBindingClick", "SetOverrideBindingSpell",
                     "SetOverrideBindingMacro", "SetOverrideBindingItem", "PickupContainerItem", "UseContainerItem", "UseInventoryItem", "BuyMerchantItem", "SetCVar",
                     "SetAttribute", "CraftRecipe", "SpellStopCasting" }
-    local ALLOW = { ["ProfOpen.lua"] = { BuyMerchantItem = 1, SetAttribute = 4 }, ["UI.lua"] = { SetAttribute = 2 } } -- ProfOpen: 3 profession opener + 1 secureSet (steps 25-28)
+    local ALLOW = { ["ProfOpen.lua"] = { BuyMerchantItem = 1, SetAttribute = 4 }, ["UI.lua"] = { SetAttribute = 2 } } -- ProfOpen: 3 profession opener + 1 secureSet (the secure buttons)
     local GUARDED = { SetAttribute = true } -- each allowed call needs InCombatLockdown on its line or within 30 lines above
     local OTHER = { { "[%.:]SelectRecipe%s*%(", "Blizzard's recipe list select" }, { "[%.:]SearchBox[^%w_]", "Blizzard's search box" },
                     { "CreateFrame%([^)]*,%s*plate%s*[,)]", "a child on a name plate" }, { "StackSplitFrame[%w_%.]*%s*=[^=]", "a write into StackSplitFrame" },
@@ -5975,7 +6062,7 @@ do
     local c1, c2, c3 = pc:find("%f[%w_]SetPassThroughButtons%s*%("), pn:find("%f[%w_]SetRaidTarget%s*%("), ("pcall(CastSpellByName, x)"):find("pcall%(%s*[%w_%.:]-%f[%w_]CastSpellByName%s*,")
     check(c1 and c2 and c3, "the scanner catches a call, a pcall'd call and a commented-out one")
 end
--- 108. route v2 steps 2-5: commitment v4 (c.steps, CommitPatch, v3 migration), planVersion + persisted hysteresis + K3,
+-- 108. commitment v4 (c.steps, CommitPatch, v3 migration), planVersion + persisted hysteresis + strict tie order,
 --      the frozen proposal, commit scope + reservation ledger. reload() = rebuild from SavedVariables only (everything else
 --      in memory is gone, like a /reload or relog)
 do
@@ -5994,48 +6081,48 @@ do
     CraftifyCharDB.farm, CraftifyCharDB.mail = nil, nil; ns.plan = nil; CraftifyCharDB.route = {}; ns.routeBanner = nil
     local saveScope = ns.Panel.shopScope; ns.Panel.shopScope = "next" -- the commitment is this stage (an earlier test left "all")
     ns.Select(197); ns.SetTarget(150)
-    -- v4 record (S1)
+    -- v4 record
     ns.CommitRoute(); ns.Recalc()
     local c = CraftifyCharDB.route[197].committed
     check(c and c.v == 4 and #c.steps > 0 and next(c.prices) and next(c.chance) and next(c.bags) and c.bought and c.planV and c.est and c.est.crafts,
-        "S1: the commitment keeps its live step list, unit prices, chance factors, bags, bought, planV, estimate (v4)")
-    -- 13.4.1: /reload and relog inside a commitment keep the steps identical
+        "the commitment keeps its live step list, unit prices, chance factors, bags, bought, planV, estimate (v4)")
+    -- /reload and relog inside a commitment keep the steps identical
     local s60, first60 = sig(), ns.plan.steps[1].spell
     reload(); ns.Select(197)
-    check(sig() == s60, "13.4.1: /reload inside a commitment: steps identical (" .. s60:sub(1, 60) .. ")")
+    check(sig() == s60, "/reload inside a commitment: steps identical (" .. s60:sub(1, 60) .. ")")
     skill = 63; ns.Select(197)
     local s63 = sig()
     reload(); ns.Select(197)
-    check(sig() == s63 and s63 ~= s60, "13.4.1: relog after 3 skill-ups: the same refreshed steps")
-    -- 13.4.3: position sweep capital -> far zone -> capital: 0 changes
+    check(sig() == s63 and s63 ~= s60, "relog after 3 skill-ups: the same refreshed steps")
+    -- position sweep capital -> far zone -> capital: 0 changes
     local zs, same = { "Orgrimmar", "Swamp of Sorrows", "Badlands", "Orgrimmar" }, true
     for _, z in ipairs(zs) do ns.HereZone = function() return z end; ns.Recalc(); same = same and sig() == s63 end
     ns.HereZone = saveHere
-    check(same, "13.4.3: flying capital -> far zones -> capital inside a commitment: 0 changes (ctx.farDrop is gone)")
-    -- 13.4.1 after an Undo: the forced change is undone into the commitment itself, so a /reload keeps the old steps
+    check(same, "flying capital -> far zones -> capital inside a commitment: 0 changes (ctx.farDrop is gone)")
+    -- after an Undo: the forced change is undone into the commitment itself, so a /reload keeps the old steps
     local old = ns.plan.steps
     ns.CommitPatch(197, function(cc) cc.steps = ns.StepsSave({ old[1] }) end) -- (a forced span re-plan wrote another list)
     ns.routeBanner = { line = 197, t = time(), kind = "forced", undo = old, to = ns.state.target }
     ns.RouteUndo()
     c = CraftifyCharDB.route[197].committed
-    check(sigOf(ns.TrimSteps(ns.StepsLoad(c.steps), skill, ns.plan.ctx)) == s63, "13.4.1: Undo is written through CommitPatch into c.steps")
+    check(sigOf(ns.TrimSteps(ns.StepsLoad(c.steps), skill, ns.plan.ctx)) == s63, "Undo is written through CommitPatch into c.steps")
     reload(); ns.Select(197)
-    check(sig() == s63, "13.4.1: /reload after an Undo: steps identical")
-    -- S8: an over-step open at `until` keeps the scope; the scope end hands the rest over as the proposal (offer, no jump)
+    check(sig() == s63, "/reload after an Undo: steps identical")
+    -- an over-step open at `until` keeps the scope; the scope end hands the rest over as the proposal (offer, no jump)
     c = CraftifyCharDB.route[197].committed
     local U = c["until"]
     ns.CommitPatch(197, function(cc) table.insert(cc.steps, 1, { spell = cc.steps[1].spell, from = U, to = U + 2, crafts = 3, unit = 1, learn = 0, own = true, over = true }) end)
     local overR = ns.RECIPES[c.steps[1].spell]
-    for k = 1, #overR[10], 2 do bags[overR[10][k]] = 999 end -- its leftovers (O1: an over-step lives while they last)
+    for k = 1, #overR[10], 2 do bags[overR[10][k]] = 999 end -- its leftovers (an over-step lives while they last)
     skill = U; ns.Select(197)
-    check(ns.CommitLeft() == U and CraftifyCharDB.route[197].committed, "S8: an over-step still open at until " .. U .. ": the scope holds")
+    check(ns.CommitLeft() == U and CraftifyCharDB.route[197].committed, "an over-step still open at until " .. U .. ": the scope holds")
     for k in pairs(bags) do bags[k] = nil end
     ns.CommitPatch(197, function(cc) table.remove(cc.steps, 1); for _, s in ipairs(cc.steps) do if s.to <= U then s.rung = "done" end end end)
     local tail = sigOf(ns.TrimSteps(ns.StepsLoad(CraftifyCharDB.route[197].committed.steps), U, ns.plan.ctx))
     ns.Select(197)
     local sv = CraftifyCharDB.route[197]
     check(not sv.committed and sv.proposal and sig() == tail and (not ns.routeBanner or ns.routeBanner.kind == "offer"),
-        "S8: scope end: the carried-over list stays (" .. tail:sub(1, 40) .. "), the next stage is only an offer, never a re-plan")
+        "scope end: the carried-over list stays (" .. tail:sub(1, 40) .. "), the next stage is only an offer, never a re-plan")
     ns.routeBanner = nil
     -- v3 -> v4 migration: an old record is never dropped; it gets c.steps once, then refreshes like any other
     skill = 62
@@ -6049,7 +6136,7 @@ do
         "v3 -> v4: migrated once (logged), its recipe kept: " .. tostring(c and c.v) .. " " .. tostring(c and c.steps and c.steps[1] and c.steps[1].spell) .. " " .. tostring(migrated))
     local m62 = sig(); reload(); ns.Select(197)
     check(sig() == m62, "v3 -> v4: after the migration a /reload keeps the steps")
-    -- 13.4.2: no commitment = the frozen proposal under bags / mail / skill / a single search: 0 structural changes
+    -- no commitment = the frozen proposal under bags / mail / skill / a single search: 0 structural changes
     skill = 10; GetProfessionInfo = function() return "Tailoring", 0, skill, 75, 0, 0, 197 end
     CraftifyCharDB.route = {}; ns.plan = nil; ns.Select(197); ns.SetTarget(75)
     local p0, moved = shape(), {}
@@ -6059,9 +6146,9 @@ do
     skill = 12; ns.Select(197); same2("skill")
     CraftifyDB.scanned[2589] = { 1, time() + 5 }; ns.Recalc(); same2("single search")
     reload(); ns.Select(197); same2("reload")
-    check(#moved == 0 and ns.SameV(CraftifyCharDB.route[197].proposal.planV, ns.PlanV()), "13.4.2: frozen proposal under noise: 0 structural changes " .. table.concat(moved, "; "))
+    check(#moved == 0 and ns.SameV(CraftifyCharDB.route[197].proposal.planV, ns.PlanV()), "frozen proposal under noise: 0 structural changes " .. table.concat(moved, "; "))
     CraftifyDB.scanned[2589] = nil; CraftifyCharDB.mail = nil; for k in pairs(bags) do bags[k] = nil end
-    -- K8 at plan level: a newer priceV is a breakpoint; a challenger must win at two distinct priceV, else no A -> B -> A
+    -- hysteresis at plan level: a newer priceV is a breakpoint; a challenger must win at two distinct priceV, else no A -> B -> A
     local saveSG = ns.SwitchGain
     local A = { { spell = 2385, from = 10, to = 40, crafts = 40, unit = 10, learn = 0, net = 0 } }
     local B = { { spell = 2386, from = 10, to = 40, crafts = 40, unit = 10, learn = 0, net = 0 } }
@@ -6073,24 +6160,24 @@ do
     local seq = {}
     for _, ch in ipairs({ B, C, B }) do ns.PricesChanged(); seq[#seq + 1] = ns.HoldRoute(prev, ch, 10, ctx) and "A" or ch[1].spell end
     local p = CraftifyCharDB.route[197].pending
-    check(table.concat(seq, ",") == "A,A,A" and p and p.shape == "2386-40", "K8: B, then C, then B at new prices: A stays (another challenger replaces the pending one, never A -> B -> A)")
+    check(table.concat(seq, ",") == "A,A,A" and p and p.shape == "2386-40", "B, then C, then B at new prices: A stays (another challenger replaces the pending one, never A -> B -> A)")
     ns.PricesChanged()
-    check(ns.HoldRoute(prev, B, 10, ctx) == nil, "K8: B confirmed at a second distinct priceV: one switch")
+    check(ns.HoldRoute(prev, B, 10, ctx) == nil, "B confirmed at a second distinct priceV: one switch")
     ns.SwitchGain = saveSG
-    -- 13.4.9: the hash order of pairs never decides (known and price tables built in another order: same plan)
+    -- the hash order of pairs never decides (known and price tables built in another order: same plan)
     local function rev(t) local ks = {}; for k in pairs(t) do ks[#ks + 1] = k end; table.sort(ks, function(a, b) return a > b end); local o = {}; for _, k in ipairs(ks) do o[k] = t[k] end; return o end
     local known, scan = {}, {}
     for spell, r in pairs(ns.RECIPES) do if r[1] == 197 and r[8] == "t" and r[4] <= 150 then known[spell] = true end end
     for id, it in pairs(ns.ITEMS) do if it[3] and it[3] > 0 and id < 20000 then scan[id] = { it[3], 1000 } end end
     local a = sigOf(ns.LevelPlan(197, 1, 225, ns.MakeCtx({ faction = "H", now = 1000, known = known, scanned = scan })))
     local b = sigOf(ns.LevelPlan(197, 1, 225, ns.MakeCtx({ faction = "H", now = 1000, known = rev(known), scanned = rev(scan) })))
-    check(a == b and a ~= "", "13.4.9: tables filled in another order give the identical plan")
-    -- K3: the alternatives list is a strict order (bucket, the route's recipe, then the ID)
+    check(a == b and a ~= "", "tables filled in another order give the identical plan")
+    -- the alternatives list is a strict order (bucket, the route's recipe, then the ID)
     local alts = ns.Alternatives(197, 60, ctx, 10)
     local okSort = true
     for i = 2, #alts do local x, y = alts[i - 1], alts[i]; if x.b > y.b or (x.b == y.b and x.spell > y.spell) then okSort = false end end
-    check(okSort and ns.Bucket(-math.huge) == -math.huge, "K3: alternatives sorted by bucket then ID")
-    -- S2 / 13.4.8: a purchase commits only for this stage's net need; it is kept in c.bought; order mats never commit
+    check(okSort and ns.Bucket(-math.huge) == -math.huge, "alternatives sorted by bucket then ID")
+    -- a purchase commits only for this stage's net need; it is kept in c.bought; order mats never commit
     skill = 60; GetProfessionInfo = function() return "Tailoring", 0, skill, 75, 0, 0, 197 end
     CraftifyCharDB.route = {}; ns.plan = nil; ns.Select(197); ns.SetTarget(150)
     local stageId, laterId
@@ -6098,10 +6185,10 @@ do
         if it.source ~= "craft" and it.id > 0 then if ns.StageNet(it.id) > 0 then stageId = stageId or it.id else laterId = laterId or it.id end end
     end
     if laterId then ns.CommitBuy(laterId, 5) end
-    check(not CraftifyCharDB.route[197].committed, "S2 / 13.4.8: a material only later stages use (" .. tostring(laterId) .. "): no commit")
+    check(not CraftifyCharDB.route[197].committed, "a material only later stages use (" .. tostring(laterId) .. "): no commit")
     check(stageId and ns.CommitBuy(stageId, 1) and CraftifyCharDB.route[197].committed and CraftifyCharDB.route[197].committed.bought[stageId] == 1,
-        "S2: this stage's material commits the route and lands in c.bought")
-    -- 13.4.12 / S9: two lines sharing cloth (Linen Cloth: First Aid's bandages, Tailoring's bolts): the older commitment keeps
+        "this stage's material commits the route and lands in c.bought")
+    -- two lines sharing cloth (Linen Cloth: First Aid's bandages, Tailoring's bolts): the older commitment keeps
     -- its stock, the newer line plans a top-up
     CraftifyCharDB.route = { [129] = { to = 75, committed = { v = 4, ["until"] = 60, at = 1, t = 1, spells = { 3275 }, from = { 1 }, to = { 60 },
         steps = { { spell = 3275, from = 1, to = 60, crafts = 200, unit = 1, learn = 0 } }, prices = {}, chance = {}, bags = {}, bought = {} } } }
@@ -6113,14 +6200,14 @@ do
     local left = 0
     for _, it in ipairs(ns.plan.shopping) do if it.id == 2589 then left = ns.LeftToBuy(it, ns.plan.ctx.have(2589)) end end
     check(ns.Reserved(2589, 197) == 200 and ns.plan.ctx.have(2589) == 0 and left > 0 and sigOf(CraftifyCharDB.route[129].committed.steps) == sigOf(aid.committed.steps),
-        "13.4.12: Tailoring sees 0 of the 200 linen First Aid committed first, buys " .. left .. "; First Aid keeps its steps ("
+        "Tailoring sees 0 of the 200 linen First Aid committed first, buys " .. left .. "; First Aid keeps its steps ("
         .. ns.Reserved(2589, 197) .. "/" .. ns.plan.ctx.have(2589) .. " " .. sig():sub(1, 60) .. ")")
-    check(ns.Reserved(2589, 129) == 0, "S9: the older commitment is reserved against nobody")
+    check(ns.Reserved(2589, 129) == 0, "the older commitment is reserved against nobody")
     ns.questCache = nil
     local q, row = ns.BuildQuest(), nil
     for _, o in ipairs(q and q.objectives or {}) do if o.id == 2589 and (o.kind == "ah" or o.kind == "vendor") and not o.done then row = o end end
-    check(row, "13.4.12: the newer line's quest has a buy row for the linen the older line holds")
-    -- 13.3 replay (optional, REPLAY_LOG=<file>): a recorded Engineering log (its plan events: skill-ups, bag changes, purchases, the profession
+    check(row, "the newer line's quest has a buy row for the linen the older line holds")
+    -- replay (optional, REPLAY_LOG=<file>): a recorded Engineering log (its plan events: skill-ups, bag changes, purchases, the profession
     -- window) driven through the harness: 0 structural changes inside a commitment, re-plans outside counted
     local f = os.getenv("REPLAY_LOG") and io.open(os.getenv("REPLAY_LOG"), "r")
     if f then
@@ -6149,15 +6236,15 @@ do
             prevSteps, prevC = {}, c
             for _, s in ipairs(ns.plan.steps) do prevSteps[#prevSteps + 1] = { spell = s.spell, to = s.to } end
         end
-        check(commits > 0 and inside == 0, "13.3 replay of a recorded log (" .. #ev .. " events, " .. commits .. " purchases): 0 structural changes inside a commitment; outside/at breakpoints " .. outside)
+        check(commits > 0 and inside == 0, "replay of a recorded log (" .. #ev .. " events, " .. commits .. " purchases): 0 structural changes inside a commitment; outside/at breakpoints " .. outside)
         for k in pairs(bags) do bags[k] = nil end
     end
     for k in pairs(bags) do bags[k] = nil end
     GetProfessionInfo = saveGPI; CraftifyCharDB.route = {}; ns.plan = nil; ns.lastSkill = {}; ns.routeBanner = nil; ns.Panel.shopScope = saveScope
 end
--- 109. route v2 steps 6-10: live chance (P1b) and learned fee 0 (P9), grey-here (P2: game colour first, streak fallback),
---      overshoot (O1, latched, survives /reload), slide (O3) vs forced span, exact top-up (O4), purse portion (O6),
---      sold out only on proof (O7, S15)
+-- 109. live chance and learned fee 0, grey-here (game colour first, streak fallback),
+--      overshoot (latched, survives /reload), slide vs forced span, exact top-up, purse portion,
+--      sold out only on proof
 do
     local function deep(t) local o = {}; for k, v in pairs(t) do o[k] = type(v) == "table" and deep(v) or v end; return o end
     local function reload()
@@ -6175,7 +6262,7 @@ do
     ns.CommitRoute(); ns.Recalc()
     local st1 = ns.plan.steps[1]
     local r1 = ns.RECIPES[st1.spell]
-    -- P1b: the game shows green where the data says otherwise: the live chance is lower, the step's count grows; the
+    -- the game shows green where the data says otherwise: the live chance is lower, the step's count grows; the
     -- frozen chance (structure) is untouched
     local before, frozen = ns.plan.steps[1].crafts, ns.Chance(r1, skill)
     local probe = { { spell = st1.spell, from = skill - 1, to = skill + 3, crafts = 3, unit = 1, learn = 0 } } -- the main recipe alone
@@ -6184,44 +6271,44 @@ do
     local m1 = ns.TrimSteps(probe, skill, ns.plan.ctx)[1].mean
     ns.Recalc()
     check(ns.LiveChance(st1.spell, skill) < frozen and ns.Chance(r1, skill) == frozen and ns.plan.steps[1].spell == st1.spell and m1 > m0,
-        string.format("P1b: green in the game at %d -> live chance %.2f < frozen %.2f, mean crafts for 3 points %.1f -> %.1f, same recipe", skill, ns.LiveChance(st1.spell, skill), frozen, m0, m1))
+        string.format("green in the game at %d -> live chance %.2f < frozen %.2f, mean crafts for 3 points %.1f -> %.1f, same recipe", skill, ns.LiveChance(st1.spell, skill), frozen, m0, m1))
     ns.gameColour[st1.spell] = nil; ns.Recalc()
-    check(ns.plan.steps[1].crafts == before, "P1b: no colour from the game -> the frozen count again")
-    check(ns.LearnCost(st1.spell, r1, { known = { [st1.spell] = true } }) == 0, "P9: a learned recipe's fee is 0")
-    -- O1: the step reached its end with reagents left in the bags -> an over-step after it, latched, kept on /reload
+    check(ns.plan.steps[1].crafts == before, "no colour from the game -> the frozen count again")
+    check(ns.LearnCost(st1.spell, r1, { known = { [st1.spell] = true } }) == 0, "a learned recipe's fee is 0")
+    -- the step reached its end with reagents left in the bags -> an over-step after it, latched, kept on /reload
     skill = 47; CraftifyCharDB.route = {}; ns.plan = nil; ns.Select(197); ns.SetTarget(150); ns.CommitRoute(); ns.Recalc()
     local c = CraftifyCharDB.route[197].committed
     st1 = ns.StepsLoad(c.steps)[1]; r1 = ns.RECIPES[st1.spell]
-    check(st1.to < c["until"] and c.steps[2].spell ~= st1.spell, "O1 setup: " .. sigOf(ns.plan.steps):sub(1, 50) .. " until " .. c["until"])
+    check(st1.to < c["until"] and c.steps[2].spell ~= st1.spell, "setup: " .. sigOf(ns.plan.steps):sub(1, 50) .. " until " .. c["until"])
     for k = 1, #r1[10], 2 do bags[r1[10][k]] = 400 end
     skill = st1.to; ns.Select(197)
     c = CraftifyCharDB.route[197].committed
     local ov = ns.plan.steps[1]
     check(ov and ov.over and ov.spell == st1.spell and ov.from == skill and ov.crafts >= ns.OverMax(st1.crafts) and c.steps[1].rung == "over" and c.steps[2].over,
-        "O1: lucky: " .. tostring(ov and ov.crafts) .. " extra crafts of the finished step offered (" .. sigOf(ns.plan.steps):sub(1, 50) .. ")")
+        "lucky: " .. tostring(ov and ov.crafts) .. " extra crafts of the finished step offered (" .. sigOf(ns.plan.steps):sub(1, 50) .. ")")
     local q = ns.BuildQuest()
     local row
     for _, o in ipairs(q.objectives) do if o.kind == "craft" and o.over then row = o end end
-    check(row and ns.QuestText(row):find("Keep crafting", 1, true), "O1: the craft row says " .. tostring(row and ns.QuestText(row)))
+    check(row and ns.QuestText(row):find("Keep crafting", 1, true), "the craft row says " .. tostring(row and ns.QuestText(row)))
     local sOver = sigOf(ns.plan.steps)
     reload(); ns.Select(197)
-    check(sigOf(ns.plan.steps) == sOver, "O1 / 13.4.1: /reload after an over-step: steps identical")
+    check(sigOf(ns.plan.steps) == sOver, "/reload after an over-step: steps identical")
     for k in pairs(bags) do bags[k] = nil end
     ns.Select(197)
     c = CraftifyCharDB.route[197].committed
-    check(not ns.plan.steps[1].over and not c.steps[2].over and c.steps[1].rung == "over", "O1: leftovers gone -> the over-step ends, the rung stays latched (no second offer)")
+    check(not ns.plan.steps[1].over and not c.steps[2].over and c.steps[1].rung == "over", "leftovers gone -> the over-step ends, the rung stays latched (no second offer)")
     for k = 1, #r1[10], 2 do bags[r1[10][k]] = 400 end
     ns.Select(197)
-    check(not ns.plan.steps[1].over, "O1: mats back in the bags later -> no new over-step for a latched step")
+    check(not ns.plan.steps[1].over, "mats back in the bags later -> no new over-step for a latched step")
     for k in pairs(bags) do bags[k] = nil end
-    -- O1 unit: 3 extra crafts at a ~0.2 chance (OVER_MAX = max(3, 25%)); more only if cheaper than the next recipe;
-    -- 13.4.6: the decision uses the commitment's prices, so +-5% live price noise changes nothing
+    -- over-step unit: 3 extra crafts at a ~0.2 chance (OVER_MAX = max(3, 25%)); more only if cheaper than the next recipe;
+    -- the decision uses the commitment's prices, so +-5% live price noise changes nothing
     local fake = 999901
     ns.RECIPES[fake] = { 197, 2996, 1, 1, 40, 55, 70, "t", 0, { 2589, 2 } }
     local ctxN = ns.plan.ctx
     local n3, p3 = ns.OverDecide({ spell = fake, crafts = 8 }, nil, 10, 66, {}, ctxN)
-    check(n3 == 3 and p3 == 1 and ns.Chance(ns.RECIPES[fake], 66) < 0.25, "O1: 3 extra crafts offered at a " .. string.format("%.2f", ns.Chance(ns.RECIPES[fake], 66)) .. " chance, ~1 point")
-    check(ns.OverDecide({ spell = fake, crafts = 8 }, nil, 10, 69, {}, ctxN) == nil, "O1: under P_KEEP (0.15) nothing is offered")
+    check(n3 == 3 and p3 == 1 and ns.Chance(ns.RECIPES[fake], 66) < 0.25, "3 extra crafts offered at a " .. string.format("%.2f", ns.Chance(ns.RECIPES[fake], 66)) .. " chance, ~1 point")
+    check(ns.OverDecide({ spell = fake, crafts = 8 }, nil, 10, 69, {}, ctxN) == nil, "under P_KEEP (0.15) nothing is offered")
     local nxt = { spell = st1.spell }
     local prices = { [2589] = 50 }
     for k = 1, #r1[10], 2 do prices[r1[10][k]] = 100000 end -- the next recipe is dear: all the leftovers are worth crafting
@@ -6229,7 +6316,7 @@ do
                                                   auctionPrice = function(id) local p = ctxN.auctionPrice(id); return p and p * f end }, { __index = ctxN }) end
     local a = { ns.OverDecide({ spell = fake, crafts = 8 }, nxt, 40, 60, prices, noisy(0.95)) }
     local b = { ns.OverDecide({ spell = fake, crafts = 8 }, nxt, 40, 60, prices, noisy(1.05)) }
-    check(a[1] == 40 and a[1] == b[1] and a[2] == b[2], "O1 (b) / 13.4.6: cheaper than the next recipe -> all 40 leftovers; +-5% noise: same answer (" .. tostring(a[1]) .. "/" .. tostring(b[1]) .. ")")
+    check(a[1] == 40 and a[1] == b[1] and a[2] == b[2], "(b) / 13.4.6: cheaper than the next recipe -> all 40 leftovers; +-5% noise: same answer (" .. tostring(a[1]) .. "/" .. tostring(b[1]) .. ")")
     -- the next step's mats already bought (no auction for them: resale = vendor): they cost resale, not the 10g buy
     local isR1 = {}
     for k = 1, #r1[10], 2 do bags[r1[10][k]] = 400; isR1[r1[10][k]] = true end
@@ -6238,11 +6325,11 @@ do
     local h = { ns.OverDecide({ spell = fake, crafts = 8 }, nxt, 40, 60, { [2589] = 50 }, dearVendor) }
     for k = 1, #r1[10], 2 do bags[r1[10][k]] = 0 end
     local h0 = { ns.OverDecide({ spell = fake, crafts = 8 }, nxt, 40, 60, { [2589] = 50 }, dearVendor) }
-    check(h0[1] == 40, "O1 (b): control: next mats not bought and dear -> all 40 leftovers (" .. tostring(h0[1]) .. ")")
-    check(h[1] == 3, "O1 (b): the next step's mats already in the bags -> only OVER_MAX (3), the bought step is not swallowed (" .. tostring(h[1]) .. ")")
+    check(h0[1] == 40, "(b): control: next mats not bought and dear -> all 40 leftovers (" .. tostring(h0[1]) .. ")")
+    check(h[1] == 3, "(b): the next step's mats already in the bags -> only OVER_MAX (3), the bought step is not swallowed (" .. tostring(h[1]) .. ")")
     for k in pairs(bags) do bags[k] = nil end
     ns.RECIPES[fake] = nil
-    -- P2 / 13.4.7: 2000 crafts at p = 0.75, no game colour: false grey-here < 1 per profession (300 points)
+    -- 2000 crafts at p = 0.75, no game colour: false grey-here < 1 per profession (300 points)
     local saveCh = ns.Chance
     ns.Chance = function() return 0.75 end
     CraftifyCharDB.greyHere, ns.missRun = {}, {}
@@ -6256,20 +6343,20 @@ do
         if next(CraftifyCharDB.greyHere) then flags = flags + 1; CraftifyCharDB.greyHere = {} end
     end
     ns.Chance = saveCh
-    check(flags * 300 / ups < 1, string.format("P2 / 13.4.7: %d false grey-here in 2000 crafts at 0.75 (%d points): %.2f per profession", flags, ups, flags * 300 / ups))
+    check(flags * 300 / ups < 1, string.format("%d false grey-here in 2000 crafts at 0.75 (%d points): %.2f per profession", flags, ups, flags * 300 / ups))
     CraftifyCharDB.greyHere = {}
     local o5 = ns.RECIPES[2385][4] -- its orange start
     ns.GreyStreak(2385, ns.RECIPES[2385], o5, o5); ns.GreyStreak(2385, ns.RECIPES[2385], o5, o5)
-    check(not CraftifyCharDB.greyHere[2385], "P2: 2 misses where the data says orange: not yet")
+    check(not CraftifyCharDB.greyHere[2385], "2 misses where the data says orange: not yet")
     ns.GreyStreak(2385, ns.RECIPES[2385], o5, o5) -- orange in our data, 3 misses in a row: grey here
-    check(CraftifyCharDB.greyHere[2385] and ns.LiveChance(2385, o5) == 0 and ns.Chance(ns.RECIPES[2385], o5) == 1, "P2: 3 misses where the data says orange -> grey here (live 0, frozen 1)")
+    check(CraftifyCharDB.greyHere[2385] and ns.LiveChance(2385, o5) == 0 and ns.Chance(ns.RECIPES[2385], o5) == 1, "3 misses where the data says orange -> grey here (live 0, frozen 1)")
     ns.GreyStreak(2385, ns.RECIPES[2385], o5, o5 + 1); ns.Breakpoint()
-    check(CraftifyCharDB.greyHere[2385], "P2: one point is not enough to clear it")
+    check(CraftifyCharDB.greyHere[2385], "one point is not enough to clear it")
     ns.GreyStreak(2385, ns.RECIPES[2385], o5 + 1, o5 + 2)
-    check(CraftifyCharDB.greyHere[2385], "P2: 2 points clear it only at a breakpoint")
+    check(CraftifyCharDB.greyHere[2385], "2 points clear it only at a breakpoint")
     ns.Breakpoint()
-    check(not CraftifyCharDB.greyHere[2385], "P2: 2 points + a breakpoint: cleared")
-    -- O3: the game shows the current committed recipe grey 3 points before its end; the next one is known and gives points
+    check(not CraftifyCharDB.greyHere[2385], "2 points + a breakpoint: cleared")
+    -- the game shows the current committed recipe grey 3 points before its end; the next one is known and gives points
     -- here -> one slide, no LevelPlan. 9 points before (> SLIDE_MAX) -> a forced span re-plan without the grey recipe
     local function setup(back)
         skill = 47; CraftifyCharDB.route = {}; CraftifyCharDB.greyHere = {}; ns.plan = nil; ns.lastSkill = {}; ns.LevelPlan = saveLP
@@ -6282,7 +6369,7 @@ do
         end
     end
     local cur, nx, at = setup(3)
-    check(cur, "O3 setup: a committed step with a next recipe that gives points 3 below its end")
+    check(cur, "setup: a committed step with a next recipe that gives points 3 below its end")
     CraftifyCharDB.known = CraftifyCharDB.known or {}; CraftifyCharDB.known[nx.spell] = true
     skill = at; ns.Select(197)
     local lp, saveOC = 0, ns.OfferCheck
@@ -6290,7 +6377,7 @@ do
     ns.LevelPlan = function(...) lp = lp + 1; return saveLP(...) end
     ns.gameColour[cur.spell] = { at, 3 }; CraftifyCharDB.greyHere[cur.spell] = { skill = at, at = time(), ups = 0, game = true }
     ns.Recalc()
-    check(lp == 0 and ns.plan.steps[1].spell == nx.spell and ns.plan.steps[1].from == at, "O3: game grey at " .. at .. " -> slide to the next recipe, 0 LevelPlan (" .. sigOf(ns.plan.steps):sub(1, 40) .. " lp " .. lp .. " cur " .. cur.spell .. " nx " .. nx.spell .. ")")
+    check(lp == 0 and ns.plan.steps[1].spell == nx.spell and ns.plan.steps[1].from == at, "game grey at " .. at .. " -> slide to the next recipe, 0 LevelPlan (" .. sigOf(ns.plan.steps):sub(1, 40) .. " lp " .. lp .. " cur " .. cur.spell .. " nx " .. nx.spell .. ")")
     ns.gameColour[cur.spell] = nil
     cur, nx, at = setup(9)
     if cur then
@@ -6299,10 +6386,10 @@ do
         lp = 0; ns.LevelPlan = function(...) lp = lp + 1; return saveLP(...) end
         CraftifyCharDB.greyHere[cur.spell] = { skill = at, at = time(), ups = 0 }
         ns.Recalc()
-        check(lp >= 1 and ns.plan.steps[1].spell ~= cur.spell, "O3 / K4.4: grey 9 below the end (no slide) -> forced span re-plan without it (" .. sigOf(ns.plan.steps):sub(1, 40) .. ")")
+        check(lp >= 1 and ns.plan.steps[1].spell ~= cur.spell, "grey 9 below the end (no slide) -> forced span re-plan without it (" .. sigOf(ns.plan.steps):sub(1, 40) .. ")")
     end
     ns.LevelPlan, ns.OfferCheck = saveLP, saveOC; CraftifyCharDB.greyHere = nil; CraftifyCharDB.known = saveKnown
-    -- O4 / O6: a stage material mostly in the bags -> one row with the exact top-up and what it reaches; a thin purse gets
+    -- a stage material mostly in the bags -> one row with the exact top-up and what it reaches; a thin purse gets
     -- its portion
     skill = 60; CraftifyCharDB.route = {}; ns.plan = nil; ns.Select(197); ns.SetTarget(150); ns.questCache = nil
     local r0
@@ -6318,30 +6405,30 @@ do
         for _, o in ipairs(ns.BuildQuest(me).objectives) do if o.id == r0.id and (o.kind == "ah" or o.kind == "vendor") then row2 = o end end
         local txt = row2 and ns.QuestText(row2) or ""
         check(row2 and type(row2.topUp) == "table" and row2.topUp.n > 0 and row2.topUp.n <= row2.need - own and row2.topUp.to > 60 and txt:find("more to", 1, true),
-            "O4: 15% short -> one row, top up " .. tostring(row2 and type(row2.topUp) == "table" and row2.topUp.n) .. ": " .. txt)
-        check(row2.portion and row2.portion.n == 0 and txt:find("(you have", 1, true), "O6: a 1c purse -> the row says what it covers")
+            "15% short -> one row, top up " .. tostring(row2 and type(row2.topUp) == "table" and row2.topUp.n) .. ": " .. txt)
+        check(row2.portion and row2.portion.n == 0 and txt:find("(you have", 1, true), "a 1c purse -> the row says what it covers")
     end
     local stp = ns.plan.steps
     ns.topD = {}
     local d1, d2, d3, d4 = ns.TopUpInfo(ns.plan, stp, 2321, 10, 60).n, ns.TopUpInfo(ns.plan, stp, 2321, 9, 60).n, ns.TopUpInfo(ns.plan, stp, 2321, 7, 60).n, ns.TopUpInfo(ns.plan, stp, 2321, 12, 60).n
-    check(d1 == 10 and d2 == 10 and d3 == 7 and d4 == 12, "O4 / S20: the top-up grows at once, shrinks only by 3 or more (10, 9->10, 7, 12)")
-    -- O7 / S15: sold out only on proof (your own search found no lot, recently, no vendor); a partial scan is not proof
+    check(d1 == 10 and d2 == 10 and d3 == 7 and d4 == 12, "the top-up grows at once, shrinks only by 3 or more (10, 9->10, 7, 12)")
+    -- sold out only on proof (your own search found no lot, recently, no vendor); a partial scan is not proof
     local ctx0 = ns.plan.ctx
     local saveScan = CraftifyDB.scanned
     CraftifyDB.scanned = {}
-    check(not ns.SoldOut(4306, ctx0), "S15: never searched -> not sold out")
+    check(not ns.SoldOut(4306, ctx0), "never searched -> not sold out")
     CraftifyDB.scanned[4306] = { false, time() }
-    check(ns.SoldOut(4306, ctx0), "S15: your search found no lot just now -> sold out")
+    check(ns.SoldOut(4306, ctx0), "your search found no lot just now -> sold out")
     CraftifyDB.scanned[4306] = { false, time() - 3 * 3600 }
-    check(not ns.SoldOut(4306, ctx0), "S15: an empty search 3 h old -> not proof any more")
+    check(not ns.SoldOut(4306, ctx0), "an empty search 3 h old -> not proof any more")
     CraftifyDB.scanned[2320] = { false, time() }
-    check(not ns.SoldOut(2320, ctx0), "S15: a vendor sells it -> never sold out")
+    check(not ns.SoldOut(2320, ctx0), "a vendor sells it -> never sold out")
     CraftifyDB.scanned = saveScan
     for k in pairs(bags) do bags[k] = nil end
     GetProfessionInfo = saveGPI; CraftifyCharDB.route = {}; ns.plan = nil; ns.lastSkill = {}; ns.routeBanner = nil; ns.Panel.shopScope = saveScope
 end
--- 110. route v2 steps 13/16/21/24: quest view calm-down (U1 done fold, U2 here in place, S17 stage numbers, U7 tracker,
---      U11 text budget, U12 purse default), recipes ahead (A1-A3), Pause (U6/PS1), bank snapshot + mail-out (U4/U5)
+-- 110. quest view calm-down (done fold, here in place, stage numbers, tracker,
+--      text budget, purse default), recipes ahead, Pause, bank snapshot + mail-out
 do
     local function sigOf(steps) local o = {}; for _, s in ipairs(steps or {}) do o[#o + 1] = s.spell .. "@" .. s.from .. "-" .. s.to end; return table.concat(o, " ") end
     local saveGPI, saveKnown, saveMoney, saveCount = GetProfessionInfo, CraftifyCharDB.known, GetMoney, C_Item.GetItemCount
@@ -6354,7 +6441,7 @@ do
         ns.plan = nil; CraftifyCharDB.route = {}; ns.routeBanner = nil; ns.questCache = nil
         ns.Select(line); ns.SetTarget(target or 300); ns.state.skill, ns.state.max = skill, max; ns.questCache = nil; ns.Recalc()
     end
-    -- U11: every fixture in EN/RU/UA: <= 12 visible rows (optional sections folded), no row over 70 letters
+    -- every fixture in EN/RU/UA: <= 12 visible rows (optional sections folded), no row over 70 letters
     local worst, worstTxt, maxRows, fixtures = 0, "", 0, 0
     for _, lang in ipairs({ "en", "ru", "ua", "de", "fr", "es", "pt" }) do
         ns.SetLang(lang)
@@ -6377,10 +6464,10 @@ do
         end
     end
     ns.SetLang("en")
-    check(fixtures == 63 and maxRows <= 12 and worst <= 70, string.format("U11: %d fixtures x 7 languages: at most %d rows (<= 12), longest row %d letters (<= 70): %s", fixtures, maxRows, worst, worstTxt))
+    check(fixtures == 63 and maxRows <= 12 and worst <= 70, string.format("%d fixtures x 7 languages: at most %d rows (<= 12), longest row %d letters (<= 70): %s", fixtures, maxRows, worst, worstTxt))
     check(ns.Budget("Buy at the auction: Linen Cloth  |cffa8977a(for Bolt of Linen Cloth, Linen Belt, Linen Boots and more)|r") == "Buy at the auction: Linen Cloth",
-        "U11: the detail that doesn't fit goes to the tooltip, the first part stays")
-    -- U1: done rows past the 8 s grace fold into "Done (N)" above the work: the last 3, "+K earlier", Show all; one done
+        "the detail that doesn't fit goes to the tooltip, the first part stays")
+    -- done rows past the 8 s grace fold into "Done (N)" above the work: the last 3, "+K earlier", Show all; one done
     -- a moment ago stays in its place; "(already had)" for one done when the stage began
     open(202, "Engineering", 1, 75, 150)
     local q = ns.BuildQuest(); ns.QuestTrack(q)
@@ -6394,7 +6481,7 @@ do
     local items = ns.QuestItems()
     local headDone = false
     for _, d in ipairs(items) do if d.kind == "head" and tostring(d.text):find("^Done") then headDone = true end end
-    check(#doneKeys >= 1 and inGrace >= 1 and not headDone, string.format("U1: %d rows just done -> still in place (8 s grace), no fold yet", inGrace))
+    check(#doneKeys >= 1 and inGrace >= 1 and not headDone, string.format("%d rows just done -> still in place (8 s grace), no fold yet", inGrace))
     for i, k in ipairs(doneKeys) do rec.doneAt[k] = i == 1 and 0 or time() - 60 - i end
     items = ns.QuestItems()
     local foldAt, objAt, shownDone, earlier, had = nil, nil, 0, false, false
@@ -6404,11 +6491,11 @@ do
         if foldAt and not objAt and d.kind == "qobj" then shownDone = shownDone + 1; had = had or d.had end
     end
     check(foldAt and objAt and foldAt < objAt and shownDone == math.min(3, #doneKeys) and (earlier == (#doneKeys > 3)),
-        string.format("U1: Done (%d) above the work, %d shown, '+K earlier' %s", #doneKeys, shownDone, tostring(earlier)))
+        string.format("Done (%d) above the work, %d shown, '+K earlier' %s", #doneKeys, shownDone, tostring(earlier)))
     P.doneAll = true; items = ns.QuestItems(); P.doneAll = nil
     local all = 0
     for i, d in ipairs(items) do if d.kind == "qobj" and d.o.done and d.o.kind ~= "sell" then all = all + 1 end end
-    check(all >= #doneKeys, "U1: Show all lists every done row")
+    check(all >= #doneKeys, "Show all lists every done row")
     do -- six done rows: the last 3 by time, "+3 earlier"
         local fake = { }
         for k, v in pairs(q) do fake[k] = v end
@@ -6426,7 +6513,7 @@ do
             if head and d.kind == "qobj" and shown3 < 99 then shown3 = shown3 + 1; newest = newest or d.o end
             if d.kind == "head" and d.text == "Objectives" then break end
         end
-        -- U11: 20 open rows -> 12 visible and one "8 more rows" row (Show all)
+        -- 20 open rows -> 12 visible and one "8 more rows" row (Show all)
         local big = {}
         for k, v in pairs(fake) do big[k] = v end
         big.objectives = {}
@@ -6438,17 +6525,17 @@ do
         local cntAll = 0
         for _, d in ipairs(ns.QuestItems()) do if d.kind == "qobj" then cntAll = cntAll + 1 end end
         P.rowsAll = nil; ns.BuildQuest = saveBQ
-        check(cnt == 12 and more and more:find("8", 1, true) and cntAll == 20, string.format("U11: 20 open rows -> %d shown + '%s'; Show all -> %d", cnt, tostring(more), cntAll))
+        check(cnt == 12 and more and more:find("8", 1, true) and cntAll == 20, string.format("20 open rows -> %d shown + '%s'; Show all -> %d", cnt, tostring(more), cntAll))
         check(head and head:find("Done (6)", 1, true) and head:find("+3 earlier", 1, true) and shown3 == 3 and newest == fake.objectives[6],
-            "U1: six done -> '" .. tostring(head) .. "', " .. shown3 .. " shown, newest first")
+            "six done -> '" .. tostring(head) .. "', " .. shown3 .. " shown, newest first")
     end
     local hadTxt = ""
     for _, d in ipairs(items) do if d.kind == "qobj" and d.had then hadTxt = ns.QRowText(d) end end
-    -- U7: the tracker title carries done/total
+    -- the tracker title carries done/total
     CraftifyCharDB.track = true; ns.TrackerUpdate()
     local title = CraftifyTracker.title:GetText() or ""
-    check(title:find(string.format("· %d/%d", q.total - q.open, q.total), 1, true) ~= nil or not CraftifyTracker:IsShown(), "U7: tracker title '" .. title .. "'")
-    -- S17: stage numbers stay through a price change (new planVersion) and through learning a later recipe (A2)
+    check(title:find(string.format("· %d/%d", q.total - q.open, q.total), 1, true) ~= nil or not CraftifyTracker:IsShown(), "tracker title '" .. title .. "'")
+    -- stage numbers stay through a price change (new planVersion) and through learning a later recipe
     local saveKB = CraftifyDB.scanned[3356]; CraftifyDB.scanned[3356] = { 1500, time() } -- Kingsblood: vendors hold 1, the auction ~15s
     open(171, "Alchemy", 140, 225, 225) -- the trainer at 140 also teaches a recipe of the next stage (7845)
     CraftifyCharDB.known = CraftifyCharDB.known or {}
@@ -6463,14 +6550,14 @@ do
     q = ns.BuildQuest(); ns.QuestTrack(q)
     check(n0 and n0 == n1 and q.stageN == n0 and sigOf(ns.plan.steps) == sig0,
         string.format("S17/A2: stage %s -> %s (new priceV) -> %s after learning %s; route identical", tostring(n0), tostring(n1), tostring(q.stageN), tostring(learned)))
-    check(laterRow ~= nil and laterTxt:find("for later", 1, true), "A2: a later stage's recipe at this trainer: " .. tostring(laterTxt))
+    check(laterRow ~= nil and laterTxt:find("for later", 1, true), "a later stage's recipe at this trainer: " .. tostring(laterTxt))
     CraftifyDB.scanned[3356] = saveKB
     local to = q.to
     GetProfessionInfo = function() return "Alchemy", 0, to, 225, 0, 0, 171 end
     ns.state.skill = to; ns.questCache = nil; ns.Recalc(); q = ns.BuildQuest(); ns.QuestTrack(q)
-    check(q.stageN == n0 + 1, string.format("S17: the stage done (skill %d) -> stage %s", to, tostring(q.stageN)))
+    check(q.stageN == n0 + 1, string.format("the stage done (skill %d) -> stage %s", to, tostring(q.stageN)))
     if learned then CraftifyCharDB.known[learned] = nil end
-    -- U2: the order is the one the stage began with; arriving elsewhere relabels rows "Here:" in place
+    -- the order is the one the stage began with; arriving elsewhere relabels rows "Here:" in place
     open(197, "Tailoring", 60, 75, 150)
     q = ns.BuildQuest(); ns.QuestTrack(q)
     local order0 = {}
@@ -6479,8 +6566,8 @@ do
     ns.questCache = nil; q = ns.BuildQuest()
     local here = 0
     for _, o in ipairs(q.objectives) do if o.hereNow then here = here + 1 end end
-    check(here >= 1, string.format("U2: rows of the place you stand in carry 'Here' (%d)", here))
-    -- U12 (D2): a 4g character's first plan -> Balanced with the reason; a rich one -> Fast; your own pick always wins
+    check(here >= 1, string.format("rows of the place you stand in carry 'Here' (%d)", here))
+    -- a 4g character's first plan -> Balanced with the reason; a rich one -> Fast; your own pick always wins
     local saveMode = CraftifyDB.routeMode
     CraftifyDB.modeChosen, CraftifyCharDB.purse = nil, nil
     GetMoney = function() return 40000 end
@@ -6489,50 +6576,57 @@ do
     local pu = CraftifyCharDB.purse
     local why = ""
     for _, d in ipairs(ns.QuestItems()) do if d.kind == "hint" and tostring(d.text):find("gold covers about", 1, true) then why = d.text end end
-    check(pu and pu.mode == "balanced" and CraftifyDB.routeMode == "balanced" and pu.pct < 100 and why ~= "",
-        string.format("U12: 4g, Fast first stage ~%s -> Balanced (%s%%): %s", tostring(pu and pu.est), tostring(pu and pu.pct), why))
+    check(pu and pu.mode == "balanced" and ns.RouteMode() == "balanced" and CraftifyDB.routeMode == "fast" and pu.pct < 100 and why ~= "",
+        string.format("4g, Fast first stage ~%s -> Balanced (%s%%): %s", tostring(pu and pu.est), tostring(pu and pu.pct), why))
     CraftifyCharDB.purse = nil; GetMoney = function() return 100000000 end
     open(197, "Tailoring", 150, 225, 225)
-    check(CraftifyCharDB.purse and CraftifyCharDB.purse.mode == "fast" and CraftifyDB.routeMode == "fast", "U12: a full purse -> Fast")
+    check(CraftifyCharDB.purse and CraftifyCharDB.purse.mode == "fast" and ns.RouteMode() == "fast", "a full purse -> Fast")
     local p2 = CraftifyCharDB.purse; GetMoney = function() return 1 end
     open(197, "Tailoring", 150, 225, 225)
-    check(CraftifyCharDB.purse == p2 and CraftifyDB.routeMode == "fast", "U12: only at the first plan (later plans never switch)")
+    check(CraftifyCharDB.purse == p2 and ns.RouteMode() == "fast", "only at the first plan (later plans never switch)")
+    -- the purse pick belongs to this character: another character without one keeps the account's mode
+    CraftifyDB.routeMode = "balanced"
+    local mainChar = CraftifyCharDB; CraftifyCharDB = { purse = { line = 197, mode = "budget" } }
+    local otherMode = ns.RouteMode(); CraftifyCharDB = { known = {} }
+    local freshMode = ns.RouteMode(); CraftifyCharDB = mainChar
+    check(ns.RouteMode() == "fast" and otherMode == "budget" and freshMode == "balanced",
+        "route mode: a purse pick stays with its character, never switches the others (" .. tostring(otherMode) .. ", " .. tostring(freshMode) .. ")")
     CraftifyCharDB.purse = nil; CraftifyDB.modeChosen = true; CraftifyDB.routeMode = "budget"; ns.ApplyRouteMode("budget")
     open(197, "Tailoring", 150, 225, 225)
-    check(CraftifyCharDB.purse == nil and CraftifyDB.routeMode == "budget", "U12: a mode you picked is never overwritten")
+    check(CraftifyCharDB.purse == nil and CraftifyDB.routeMode == "budget", "a mode you picked is never overwritten")
     CraftifyDB.routeMode = saveMode; ns.ApplyRouteMode(saveMode); GetMoney = saveMoney
-    -- U6 / PS1: paused -> no arrow, no announcement, no new commitment, offers wait; the commitment you have stays
+    -- paused -> no arrow, no announcement, no new commitment, offers wait; the commitment you have stays
     open(197, "Tailoring", 60, 75, 150)
     ns.SetPaused(true)
     ns.CommitRoute()
-    check(not ns.CommitLeft(), "U6: paused -> no new commitment")
+    check(not ns.CommitLeft(), "paused -> no new commitment")
     local sent, saveSend, saveGuild = {}, SendChatMessage, IsInGuild
     SendChatMessage = function(msg, ch) sent[#sent + 1] = ch end; IsInGuild = function() return true end
     ns.Announce("Tailoring 75!"); runTimers()
-    check(#sent == 0, "U6: paused -> no announcement")
+    check(#sent == 0, "paused -> no announcement")
     ns.mapTarget = { name = "Someone", map = 1454, x = 0.5, y = 0.5, zone = "Orgrimmar", auto = true }
     ns.NavUpdate()
-    check(not CraftifyArrow:IsShown(), "U6: paused -> no arrow")
+    check(not CraftifyArrow:IsShown(), "paused -> no arrow")
     q = ns.BuildQuest(); ns.QuestFeedback(q)
-    check(ns.mapTarget == nil, "U6: paused -> the quest sets no target")
+    check(ns.mapTarget == nil, "paused -> the quest sets no target")
     ns.routeBanner = { line = 197, t = time(), kind = "offer", reason = "price changed", gain = 5000, diff = { added = {}, removed = {}, moved = {} }, alt = ns.plan.steps }
     local rows = {}; ns.RouteBanner(rows)
-    check(#rows == 0 and ns.routeBanner ~= nil, "U6: paused -> the offer waits")
+    check(#rows == 0 and ns.routeBanner ~= nil, "paused -> the offer waits")
     CraftifyCharDB.track = true; ns.TrackerUpdate()
-    check((CraftifyTracker.title:GetText() or ""):find("paused", 1, true) ~= nil or not CraftifyTracker:IsShown(), "U6: the tracker says paused")
+    check((CraftifyTracker.title:GetText() or ""):find("paused", 1, true) ~= nil or not CraftifyTracker:IsShown(), "the tracker says paused")
     ns.SetPaused(false)
     rows = {}; ns.RouteBanner(rows)
-    check(#rows >= 1, "U6: resumed -> the offer shows")
+    check(#rows >= 1, "resumed -> the offer shows")
     ns.routeBanner = nil
     ns.CommitRoute()
     local c0 = ns.CommitLeft()
     ns.SetPaused(true); ns.CommitRoute(); ns.Recalc()
-    check(c0 and ns.CommitLeft() == c0, "U6: paused keeps the commitment you have")
+    check(c0 and ns.CommitLeft() == c0, "paused keeps the commitment you have")
     ns.SetPaused(false)
-    SlashCmdList.CRAFTIFY("pause"); check(ns.Paused(), "U6: /craftify pause")
-    SlashCmdList.CRAFTIFY("resume"); check(not ns.Paused(), "U6: /craftify resume")
+    SlashCmdList.CRAFTIFY("pause"); check(ns.Paused(), "/craftify pause")
+    SlashCmdList.CRAFTIFY("resume"); check(not ns.Paused(), "/craftify resume")
     SendChatMessage, IsInGuild = saveSend, saveGuild
-    -- U4: the bank snapshot is a floor for the count when the client counts only the bags; U3: buy rows say "+B in the bank"
+    -- the bank snapshot is a floor for the count when the client counts only the bags; buy rows say "+B in the bank"
     open(197, "Tailoring", 60, 75, 150)
     local buy
     for _, o in ipairs(ns.BuildQuest().objectives) do if (o.kind == "ah" or o.kind == "vendor") and not o.recipe and (o.id or 0) > 0 and o.need >= 4 then buy = buy or o end end
@@ -6540,15 +6634,15 @@ do
     C_Item.GetItemCount = function(id, withBank) return (bags[id] or 0) + (withBank and ns.bankOpen and bank[id] or 0) end
     bank[buy.id] = 3
     fire("BANKFRAME_OPENED")
-    check(CraftifyCharDB.bankSnap[buy.id] == 3, "U4: the open bank is snapshotted")
+    check(CraftifyCharDB.bankSnap[buy.id] == 3, "the open bank is snapshotted")
     fire("BANKFRAME_CLOSED")
-    check(ns.Have(buy.id) == 3 and ns.InBags(buy.id) == 0, "U4: bank closed, the client counts bags only -> the snapshot still counts 3")
+    check(ns.Have(buy.id) == 3 and ns.InBags(buy.id) == 0, "bank closed, the client counts bags only -> the snapshot still counts 3")
     ns.questCache = nil
     local row
     for _, o in ipairs(ns.BuildQuest().objectives) do if o.id == buy.id and (o.kind == "ah" or o.kind == "vendor") then row = o end end
     check(row and row.got == 3 and ns.QuestText(row):find("+3 in the bank", 1, true), "U3/U4: the buy row counts it and says so: " .. (row and ns.QuestText(row) or "?"))
     C_Item.GetItemCount = saveCount; CraftifyCharDB.bankSnap = nil
-    -- U5: mailing 12 away -> the row says "(mailed 12 to Alt ...)", the route doesn't change
+    -- mailing 12 away -> the row says "(mailed 12 to Alt ...)", the route doesn't change
     open(197, "Tailoring", 60, 75, 150)
     ns.CommitRoute(); ns.Recalc()
     local sigA = sigOf(ns.plan.steps)
@@ -6564,10 +6658,10 @@ do
     row = nil
     for _, o in ipairs(ns.BuildQuest().objectives) do if o.id == buy.id and (o.kind == "ah" or o.kind == "vendor") then row = o end end
     check(CraftifyCharDB.sent[buy.id] and CraftifyCharDB.sent[buy.id].n == 12 and row and ns.QuestText(row):find("mailed 12 to Alt", 1, true) and sigOf(ns.plan.steps) == sigA,
-        "U5: mail 12 away -> 'mailed' suffix, 0 route changes: " .. (row and ns.QuestText(row) or "?"))
+        "mail 12 away -> 'mailed' suffix, 0 route changes: " .. (row and ns.QuestText(row) or "?"))
     GetSendMailItem, GetSendMailItemLink, SendMailNameEditBox = saveSMI, saveLink, nil
     CraftifyCharDB.sent = nil
-    -- A3: a recipe item of this profession that is not on the route, in the bags -> optional "learn it or sell"
+    -- a recipe item of this profession that is not on the route, in the bags -> optional "learn it or sell"
     open(197, "Tailoring", 60, 75, 150)
     local onRoute = {}
     for _, s in ipairs(ns.plan.steps) do onRoute[s.spell] = true end
@@ -6577,24 +6671,24 @@ do
     bags[off[2]] = 1; ns.questCache = nil
     local sellRow
     for _, o in ipairs(ns.BuildQuest().objectives) do if o.recipeOpt and o.id == off[2] then sellRow = o end end
-    check(sellRow and ns.QuestText(sellRow):find("not on your route", 1, true), "A3: an off-route recipe in the bags -> " .. (sellRow and ns.QuestText(sellRow) or "no row"))
-    -- A3: a route step's recipe item held -> "Recipe in your bags: X - learn it" (or "learn it at N")
+    check(sellRow and ns.QuestText(sellRow):find("not on your route", 1, true), "an off-route recipe in the bags -> " .. (sellRow and ns.QuestText(sellRow) or "no row"))
+    -- a route step's recipe item held -> "Recipe in your bags: X - learn it" (or "learn it at N")
     local held
     for _, s in ipairs(ns.plan.steps) do local r = ns.RECIPES[s.spell]; if not held and r[8] == "i" and not CraftifyCharDB.known[s.spell] then held = { s.spell, r[9], r[4] } end end
     if held then
         bags[held[2]] = 1; ns.questCache = nil; q = ns.BuildQuest()
         local pr
         for _, o in ipairs(q.objectives) do if o.kind == "pattern" and o.spell == held[1] then pr = o end end
-        check(pr ~= nil or held[3] > q.to, string.format("A3: route recipe item held (learn at %d, stage to %d) -> %s", held[3], q.to, pr and ns.QuestText(pr) or "a later stage's (shown with it)"))
+        check(pr ~= nil or held[3] > q.to, string.format("route recipe item held (learn at %d, stage to %d) -> %s", held[3], q.to, pr and ns.QuestText(pr) or "a later stage's (shown with it)"))
     end
     for k in pairs(bags) do bags[k] = nil end
     GetProfessionInfo = saveGPI; CraftifyCharDB.known = saveKnown; CraftifyCharDB.route = {}; CraftifyCharDB.quest = {}; ns.plan = nil
     ns.routeBanner = nil; ns.Panel.shopScope = saveScope; ns.mapTarget = nil; CraftifyCharDB.track = nil
 end
--- 111. route v2 steps 14/22/23: P4 margin from the cost of running short (z monotonic in C_short, z unchanged by flying,
--- the player's floor once per step), P3 quantity prices (fill price of the route's need from scanned[id][4], pass 2 input),
---      P5 segment DP behind ns.DP_PICK (same return shape, shuffled input -> same pick), S4 deciding term, U8 hint slot
---      (one hint at a time, rate limit, PS1, route unchanged), T4 visit skill
+-- 111. margin from the cost of running short (z monotonic in C_short, z unchanged by flying,
+-- the floor once per step), quantity prices (fill price of the route's need from scanned[id][4], pass 2 input),
+--      segment DP behind ns.DP_PICK (same return shape, shuffled input -> same pick), deciding term, hint slot
+--      (one hint at a time, rate limit, none while paused, route unchanged), visit skill
 do
     local function sigOf(steps) local o = {}; for _, s in ipairs(steps or {}) do o[#o + 1] = s.spell .. "@" .. s.from .. "-" .. s.to end; return table.concat(o, " ") end
     local saveGPI, saveKnown, saveScan = GetProfessionInfo, CraftifyCharDB.known, CraftifyDB.scanned
@@ -6605,7 +6699,7 @@ do
         ns.plan = nil; CraftifyCharDB.route = {}; ns.routeBanner = nil; ns.questCache = nil
         ns.Select(line); ns.SetTarget(target or 300); ns.state.skill, ns.state.max = skill, max; ns.questCache = nil; ns.Recalc()
     end
-    -- P4: z never falls as running short gets dearer; clamped to [0, 1.3]; unknown costs -> LUCK_Z
+    -- z never falls as running short gets dearer; clamped to [0, 1.3]; unknown costs -> LUCK_Z
     local prev, mono = -1, true
     for _, cs in ipairs({ 0.01, 100, 500, 1000, 2500, 5000, 10000, 25000, 100000, 1e6 }) do
         local z = ns.MarginZ(cs, 2500)
@@ -6613,7 +6707,7 @@ do
         prev = z
     end
     check(mono and ns.MarginZ(nil, 100) == ns.LUCK_Z and ns.MarginZ(100, 0) == 1.3 and ns.MarginZ(1, 1e6) == 0,
-        "P4: z monotonic in C_short, clamped [0, 1.3], LUCK_Z when unknown")
+        "z monotonic in C_short, clamped [0, 1.3], LUCK_Z when unknown")
     open(197, "Tailoring", 60, 75, 150)
     local ctx = ns.plan.ctx
     local st1 = ns.plan.steps[1]
@@ -6625,8 +6719,8 @@ do
     local withZ = 0
     for _, s in ipairs(ns.plan.steps) do if s.z then withZ = withZ + 1 end end
     check(z1 ~= nil and z1 == z2 and z3 == nil and withZ >= 1 and st1.z == z1,
-        string.format("P4: step z %.2f stored once per plan (%d steps), unchanged by flying to Tanaris, LUCK_Z without a home", z1 or -1, withZ))
-    -- the player's floor: once per step (a recount re-derives it, never adds a second)
+        string.format("step z %.2f stored once per plan (%d steps), unchanged by flying to Tanaris, LUCK_Z without a home", z1 or -1, withZ))
+    -- the floor: once per step (a recount re-derives it, never adds a second)
     local probe = {}
     for k, v in pairs(st1) do probe[k] = v end
     probe.z = 0
@@ -6636,10 +6730,10 @@ do
     for _, t in ipairs({ t1 and t1[1], t2 and t2[1] }) do
         if t.sd > 0 and t.mean >= 3 and t.crafts ~= math.ceil(t.mean + 1 - 1e-9) then okFloor = false end
     end
-    check(okFloor and t1 and t2, "P4: the floor (+1 craft) once per step, also after a recount; none for a sure step or < 3 crafts")
-    -- P3: the fill price of the route's whole need over the stored price levels; past them the next source
+    check(okFloor and t1 and t2, "the floor (+1 craft) once per step, also after a recount; none for a sure step or < 3 crafts")
+    -- the fill price of the route's whole need over the stored price levels; past them the next source
     check(math.abs(ns.QtyPrice({ { 100, 10 }, { 200, 10 } }, 15) - 2000 / 15) < 1e-6 and ns.QtyPrice({ { 100, 10 }, { 200, 10 } }, 25, 300) == 180
-        and ns.QtyPrice({}, 5) == nil, "P3: QtyPrice = average over the levels, the rest at the next source")
+        and ns.QtyPrice({}, 5) == nil, "QtyPrice = average over the levels, the rest at the next source")
     CraftifyDB.scanned = { [2589] = { 100, time(), nil, { { 100, 10 }, { 200, 10 } }, 20, 10 } }
     local qctx = ns.Memo(ns.Ctx())
     local p1 = qctx.buy(2589)
@@ -6649,8 +6743,8 @@ do
     CraftifyDB.scanned = saveScan
     local none = ns.QtyNeed(ns.plan.steps, ns.Memo(ns.Ctx())) -- the fixture's scan has no price levels: pass 2 is skipped
     check(p1 == 100 and math.abs(p2 - 2000 / 15) < 1e-6 and need and need[2589] and none == nil,
-        string.format("P3: Linen Cloth unit %s -> %s for 15 (pass 2), route need %s, no levels -> no pass 2", tostring(p1), tostring(p2), tostring(need and need[2589])))
-    -- P5: the DP returns the same shape; reversing the candidate order changes nothing (K3)
+        string.format("Linen Cloth unit %s -> %s for 15 (pass 2), route need %s, no levels -> no pass 2", tostring(p1), tostring(p2), tostring(need and need[2589])))
+    -- the DP returns the same shape; reversing the candidate order changes nothing
     local saveDP = ns.DP_PICK
     ns.DP_PICK = 1
     local dctx = ns.Memo(ns.Ctx())
@@ -6668,8 +6762,8 @@ do
         if i > 1 and s.from ~= a[i - 1].to and not s.afterGap then cont = false end
     end
     check(a and #a >= 1 and shape and cont and type(ta) == "table" and ta.cost and ta.crafts and sigOf(a) == sigOf(b),
-        "P5: DP_PICK plan has the walk's shape, contiguous, reversed candidates -> same pick: " .. sigOf(a))
-    -- S4: the deciding term comes from the plan's decision, not one sentence
+        "DP_PICK plan has the walk's shape, contiguous, reversed candidates -> same pick: " .. sigOf(a))
+    -- the deciding term comes from the plan's decision, not one sentence
     local alts = ns.Alternatives(197, st1.from, ctx, 3)
     local term = ns.WhyTerm(st1, ns.plan, alts)
     local ownCopy = {}; for k, v in pairs(st1) do ownCopy[k] = v end; ownCopy.own = true
@@ -6680,8 +6774,8 @@ do
     local termC = ns.WhyTerm(ns.plan.steps[1], ns.plan, alts)
     CraftifyCharDB.route[197].committed = saveC
     check(type(term) == "string" and ns.WhyTerm(ownCopy, ns.plan, alts) == "materials you already have" and ns.WhyTerm(overCopy, ns.plan, alts) == "leftovers of the step before"
-        and termC == "you bought for it: the stage stays" and ns.Tr(term) ~= "" , "S4: deciding term '" .. tostring(term) .. "', own / over / committed differ")
-    -- U8: one hint at a time, rate-limited, none while paused, never touches the route
+        and termC == "you bought for it: the stage stays" and ns.Tr(term) ~= "" , "deciding term '" .. tostring(term) .. "', own / over / committed differ")
+    -- one hint at a time, rate-limited, none while paused, never touches the route
     local q = ns.BuildQuest()
     local ah
     for _, o in ipairs(q.objectives) do if not ah and o.kind == "ah" and not o.done then ah = o end end
@@ -6711,26 +6805,26 @@ do
             and h3 and h3.key == "priceHi" and CraftifyCharDB.hint.key == "priceHi" and h4 == nil and rows <= 1 and sigOf(ns.plan.steps) == sig0,
             "U8/U9: price +50% over your 7-day median -> one hint (" .. tostring(h1 and h1.text) .. "); stays; rate limit 10 min; paused -> none; <= 1 hint row; route unchanged")
     else
-        check(false, "U8: the fixture has no auction row")
+        check(false, "the fixture has no auction row")
     end
-    -- T4 follow-up (Fast): a trainer visit teaches only what its skill allows: a later recipe there needs another trip
+    -- Fast: a trainer visit teaches only what its skill allows: a later recipe there needs another trip
     local saveMode = CraftifyDB.routeMode
     CraftifyDB.routeMode = "fast"; ns.ApplyRouteMode("fast")
     local fctx = ns.Memo(ns.Ctx())
     local steps202 = ns.LevelPlan(202, 200, 300, fctx)
     CraftifyDB.routeMode = saveMode; ns.ApplyRouteMode(saveMode)
-    check(steps202 and #steps202 >= 1, "T4: Fast Engineering 200-300 plans with visit skills (" .. sigOf(steps202) .. ")")
+    check(steps202 and #steps202 >= 1, "Fast Engineering 200-300 plans with visit skills (" .. sigOf(steps202) .. ")")
     for k in pairs(bags) do bags[k] = nil end
     GetProfessionInfo = saveGPI; CraftifyCharDB.known = saveKnown; CraftifyCharDB.route = {}; CraftifyCharDB.quest = {}; ns.plan = nil
     CraftifyCharDB.hint, CraftifyCharDB.hintNow, CraftifyCharDB.hintLeft = nil, nil, nil
 end
--- 112. route v2 steps 17-20 + 11/12 open parts: travel core (T1 regression lock, 13.4.13, T2 numbers, brute force exact for
---      n <= 7, NN + 2-opt within 3%, shuffled input -> same order), taxi collection + K7 freeze, T15 flight timing, ground
---      speed, W6 Auctionator net, W2 sweep (paging, abort on your own search, completion), writ run (same inputs -> same run,
---      held order added -> insertion only), a held writ's own quest rows, W19 (unknown favor -> hidden; pricey band),
---      13.4.11 tour keep, T6 hearth back, W15 top-up text
+-- 112. travel core (regression lock, travel times, brute force exact for
+--      n <= 7, NN + 2-opt within 3%, shuffled input -> same order), taxi collection + freeze, flight timing, ground
+--      speed, Auctionator net, sweep (paging, abort on your own search, completion), writ run (same inputs -> same run,
+--      held order added -> insertion only), a held writ's own quest rows, receipts (unknown favor -> hidden; pricey band),
+--      tour keep, hearth back, top-up text
 do
-    -- T1: flag off or an empty table -> TripCost identical
+    -- flag off or an empty table -> TripCost identical
     local me = { level = 20 }
     local zonesT = { "Orgrimmar", "Undercity", "Thunder Bluff", "Tanaris", "Stranglethorn Vale", "Arathi Highlands", "Darnassus", "Mount Hyjal" }
     local function costs() local o = {}; for _, z in ipairs(zonesT) do o[#o + 1] = ns.TripCost(z, "H", "Orgrimmar", me) .. "/" .. ns.TripCost(z, "H", "Orgrimmar", me, true) end; return table.concat(o, " ") end
@@ -6741,16 +6835,16 @@ do
     ns.TAXI_NODES = saveN
     local withT = costs()
     ns.TRAVEL_TABLE = saveFlag
-    check(emptyT == base and costs() == base and withT ~= base, "T1: empty TAXI_NODES (flag on) and the flag off -> every TripCost unchanged; the table moves some")
-    -- 13.4.13 per mode
+    check(emptyT == base and costs() == base and withT ~= base, "empty TAXI_NODES (flag on) and the flag off -> every TripCost unchanged; the table moves some")
+    -- the same value in every mode
     local okM = true
     for _, m in ipairs({ "budget", "balanced", "fast" }) do ns.ApplyRouteMode(m); if ns.TravelCopper(240) ~= ns.TRIP_COPPER then okM = false end end
     ns.ApplyRouteMode(CraftifyDB.routeMode or "balanced")
-    check(okM, "13.4.13: TravelCopper(240) == TRIP_COPPER in budget, balanced and fast")
-    -- T2 numbers (reported; the gate itself is the in-game measurement)
+    check(okM, "TravelCopper(240) == TRIP_COPPER in budget, balanced and fast")
+    -- travel times (reported; the gate itself is the in-game measurement)
     local tb, uc = ns.TravelTime("Orgrimmar", "Thunder Bluff", "H"), ns.TravelTime("Orgrimmar", "Undercity", "H")
     local tan, hy = ns.TravelTime("Orgrimmar", "Tanaris", "H"), ns.TravelTime("Orgrimmar", "Mount Hyjal", "H")
-    check(tb and uc and tan and hy == nil and math.abs(tb - 240) <= 60, string.format("T2: Org-TB %.1f min, Org-UC %.1f, Org-Tanaris %.1f; Mount Hyjal not in the table -> nil (flat)", tb / 60, uc / 60, tan / 60))
+    check(tb and uc and tan and hy == nil and math.abs(tb - 240) <= 60, string.format("Org-TB %.1f min, Org-UC %.1f, Org-Tanaris %.1f; Mount Hyjal not in the table -> nil (flat)", tb / 60, uc / 60, tan / 60))
     -- brute force exact (n <= 7) vs nearest neighbour + 2-opt; shuffled input -> same order
     local pool = { "Tanaris", "Stranglethorn Vale", "Arathi Highlands", "Hillsbrad Foothills", "Feralas", "Desolace", "Swamp of Sorrows", "Thousand Needles", "Badlands", "Winterspring" }
     local worst, det = 0, true
@@ -6771,12 +6865,12 @@ do
         if c < c1 - 1 then det = false end -- brute force is exhaustive: nothing beats it
     end
     check(det and worst <= 0.03, string.format("OrderStops: brute force exact for n <= 7, shuffled input same order; NN + 2-opt worst +%.1f%%", worst * 100))
-    -- precedence (T9) holds in the brute force
+    -- precedence holds in the brute force
     local oP = ns.OrderStops({ "Tanaris", "Feralas", "Desolace" }, "Orgrimmar", { side = "H", after = { Tanaris = { "Desolace" } } })
     local pos = {}
     for i, z in ipairs(oP) do pos[z] = i end
-    check(pos.Desolace < pos.Tanaris, "T9: precedence mask kept (Desolace before Tanaris: " .. table.concat(oP, " > ") .. ")")
-    -- taxi collection: the open flight map; the planner sees it only after a breakpoint (K7)
+    check(pos.Desolace < pos.Tanaris, "precedence mask kept (Desolace before Tanaris: " .. table.concat(oP, " > ") .. ")")
+    -- taxi collection: the open flight map; the planner sees it only after a breakpoint
     local saveTM, saveE, saveTNC, saveGNR = C_TaxiMap, Enum.FlightPathState, TaxiNodeCost, GetNumRoutes
     C_TaxiMap = { GetAllTaxiNodes = function() return {
         { nodeID = 23, position = { x = 0.5, y = 0.6 }, name = "Orgrimmar", state = 0, slotIndex = 1 },
@@ -6798,8 +6892,8 @@ do
     ns.Breakpoint()
     local afterBP = ns.TaxiKnown()
     check(t and t.nodes[25] and t.fare["23:40"] == 300 and t.hops["23:25"] and not t.hops["23:40"] and CraftifyCharDB.taxiKnown[40] and not CraftifyCharDB.taxiKnown[44]
-        and beforeBP == nil and afterBP and afterBP[23] and afterBP[40], "taxi: nodes, fares, direct hops, known paths recorded; the planner gets them only at a breakpoint (K7)")
-    -- T15: control lost on a taxi -> control gained at the destination node
+        and beforeBP == nil and afterBP and afterBP[23] and afterBP[40], "taxi: nodes, fares, direct hops, known paths recorded; the planner gets them only at a breakpoint")
+    -- control lost on a taxi -> control gained at the destination node
     local saveUP, saveOT, saveGS = UnitPosition, UnitOnTaxi, GetUnitSpeed
     local onTaxi = true
     UnitOnTaxi = function() return onTaxi end
@@ -6819,12 +6913,12 @@ do
     fire("PLAYER_STARTED_MOVING"); runTimers()
     GetUnitSpeed = function() return 30 end
     fire("PLAYER_STARTED_MOVING"); runTimers()
-    check(timed and timed[2] == 1 and math.abs(timed[1] - 199) <= 2 and CraftifyCharDB.groundSpeed == 14, "T15: flight 23>40 timed by control lost/gained (" .. tostring(timed and timed[1]) .. " s, no hook); ground speed capped at 14")
+    check(timed and timed[2] == 1 and math.abs(timed[1] - 199) <= 2 and CraftifyCharDB.groundSpeed == 14, "flight 23>40 timed by control lost/gained (" .. tostring(timed and timed[1]) .. " s, no hook); ground speed capped at 14")
     CraftifyDB.devCollect = nil
     C_TaxiMap, Enum.FlightPathState, TaxiNodeCost, GetNumRoutes = saveTM, saveE, saveTNC, saveGNR
     UnitPosition, UnitOnTaxi, GetUnitSpeed = saveUP, saveOT, saveGS
     CraftifyCharDB.taxiFrozen, CraftifyCharDB.taxiKnown = nil, nil
-    -- W6: Auctionator saw an unknown writ id in the range -> it joins the board
+    -- Auctionator saw an unknown writ id in the range -> it joins the board
     local seedId
     for id in pairs(ns.WritSeedIds()) do if not seedId or id > seedId then seedId = id end end
     local newId = seedId + 7
@@ -6835,7 +6929,7 @@ do
     ns.PullAuctionator()
     local onBoard = false
     for _, r in ipairs((ns.WritBoard(ns.Ctx(), ns.WritMe()))) do if r.id == newId then onBoard = true end end
-    check(found[1] == newId and onBoard and CraftifyDB.scanned[newId] and CraftifyDB.scanned[newId][1] == 5000, "W6: an unseen writ id from Auctionator's scan appears on the board with its price")
+    check(found[1] == newId and onBoard and CraftifyDB.scanned[newId] and CraftifyDB.scanned[newId][1] == 5000, "an unseen writ id from Auctionator's scan appears on the board with its price")
     -- lag fix: Auctionator writes after every search; the same prices again must not re-plan, a moved one must
     local v0 = ns.pricesVersion
     ns.PullAuctionator()
@@ -6868,7 +6962,7 @@ do
     ns.PullAuctionator = savePull
     check(dbcb and pulls == 1, "an Auctionator database update pulls its prices once per burst, no reload (" .. pulls .. ")")
     Auctionator = nil
-    -- W2: the sweep pages, stops on your own search, completes into writNone + writV + the depth scan
+    -- the sweep pages, stops on your own search, completes into writNone + writV + the depth scan
     local sent, more, pages = {}, 0, 0
     local saveAH = {}
     for _, k in ipairs({ "SendBrowseQuery", "RequestMoreBrowseResults", "GetBrowseResults", "HasFullBrowseResults" }) do saveAH[k] = C_AuctionHouse[k] end
@@ -6879,19 +6973,19 @@ do
     AuctionHouseFrame:Show()
     local depth = 0
     local v0 = ns.Ver().writ
-    check(ns.WritSweep(function() depth = depth + 1 end) and ns.scan.running, "W2: the sweep starts from the button")
+    check(ns.WritSweep(function() depth = depth + 1 end) and ns.scan.running, "the sweep starts from the button")
     pages = 1; ns.SweepEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"); runTimers() -- direct: the fake fire() calls a frame once per event it registered
     ns.SweepEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") -- you searched yourself while we asked for page 2
-    check(ns.sweep == nil and depth == 0 and more == 1, "W2: a search of your own stops the sweep (no completion)")
+    check(ns.sweep == nil and depth == 0 and more == 1, "a search of your own stops the sweep (no completion)")
     sent, more, pages = {}, 0, 0
     ns.WritSweep(function() depth = depth + 1 end)
     pages = 1; ns.SweepEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"); runTimers()
     pages = 2; ns.SweepEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED"); runTimers()
     ns.SweepEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"); runTimers() -- the crate word's first (full) page
     check(ns.sweep == nil and depth == 1 and #sent == 2 and sent[1] == "Craftsman's Writ" and more == 1 and ns.Ver().writ == v0 + 1
-        and CraftifyDB.writNone[newId] == nil and CraftifyDB.writNone[seedId] == ns.Ver().price, "W2: pages, then 'Waylaid'; completed: writs not seen -> writNone at priceV, writV + 1, depth scan once")
+        and CraftifyDB.writNone[newId] == nil and CraftifyDB.writNone[seedId] == ns.Ver().price, "pages, then 'Waylaid'; completed: writs not seen -> writNone at priceV, writV + 1, depth scan once")
     ns.WritSweep(function() end); fire("AUCTION_HOUSE_CLOSED")
-    check(ns.sweep == nil, "W2: closing the auction stops the sweep")
+    check(ns.sweep == nil, "closing the auction stops the sweep")
     for k, f in pairs(saveAH) do C_AuctionHouse[k] = f end
     AuctionHouseFrame:Hide()
     -- writ run: two held orders; same inputs -> same run; a third held order -> inserted, the others keep their order
@@ -6918,12 +7012,12 @@ do
         if d.kind == "hint" and d.text and d.text:find("Customer", 1, true) then rowsW = rowsW + 1 end
     end
     check(head and rowsW == 3, "a held writ shows its own quest (item + turn-in row each): " .. rowsW)
-    -- W15: an order's exact top-up
+    -- an order's exact top-up
     local shop = {}
     ns.OrderShopRows(shop)
     local more2 = false
     for _, d in ipairs(shop) do if d.kind == "shop" and d.order and d.sub():find("more", 1, true) then more2 = true end end
-    check(more2, "W15: order rows say how many more to buy")
+    check(more2, "order rows say how many more to buy")
     CraftifyCharDB.orders, CraftifyCharDB.writs = {}, nil
     for _, w in ipairs(held) do w[4] = nil end
     -- the orders as one run: learn (only what the book lacks, only your professions), the auction, craft, hand in
@@ -6993,10 +7087,10 @@ do
         ns.PricesChanged()
         if line0 then ns.Select(line0) end
     end
-    -- W19: no collected favor -> no receipt path, never pricey; collected -> band 1.1x in, below 1.0x out, frozen per writV
+    -- no collected favor -> no receipt path, never pricey; collected -> band 1.1x in, below 1.0x out, frozen per writV
     CraftifyDB.collect.receipt, CraftifyDB.collect.favorCopper = nil, nil
     local row = { id = 999001, est = 30000, rep = 100 }
-    check(ns.ReceiptRep() == nil and ns.RepValue() == 200 and ns.WritPricey(row) == false, "W19: favor unknown -> receipt path hidden, REP_VALUE 200 c/rep, nothing pricey")
+    check(ns.ReceiptRep() == nil and ns.RepValue() == 200 and ns.WritPricey(row) == false, "favor unknown -> receipt path hidden, REP_VALUE 200 c/rep, nothing pricey")
     local crate = ns.CrateIds()[1]
     CraftifyDB.collect.receipt, CraftifyDB.collect.favorCopper = { favor = 15, rep = 50 }, 1000
     CraftifyDB.scanned[crate] = { 500, time(), "check" }
@@ -7007,14 +7101,14 @@ do
     local p2 = ns.WritPricey({ id = 999001, est = 32000, rep = 100 }) -- 320: inside the band, stays pricey
     v.writ = v.writ + 1
     local p3 = ns.WritPricey({ id = 999001, est = 30000, rep = 100 }) -- 300 < 310: leaves
-    check(rr == 310 and p1 and p2 and not p3, "W19: receiptRep 310 c/rep; pricey enters at > 1.1x, holds inside the band, leaves below 1.0x")
+    check(rr == 310 and p1 and p2 and not p3, "receiptRep 310 c/rep; pricey enters at > 1.1x, holds inside the band, leaves below 1.0x")
     CraftifyDB.collect.receipt, CraftifyDB.collect.favorCopper, CraftifyCharDB.writPricey = nil, nil, nil
-    -- 13.4.11 tour keep: insert / remove / tick keep the relative order
+    -- tour keep: insert / remove / tick keep the relative order
     local o = ns.TourKeep({ "Tanaris", "Feralas", "Desolace" }, { "Tanaris", "Desolace", "Thousand Needles" }, "H")
     local rel = {}
     for _, z in ipairs(o) do if z ~= "Thousand Needles" then rel[#rel + 1] = z end end
-    check(o[1] == "Tanaris" and table.concat(rel, ",") == "Tanaris,Desolace" and #o == 3, "13.4.11: tour insert/remove keeps the relative order (" .. table.concat(o, " > ") .. ")")
-    -- T6: hearth ready and bound to Orgrimmar -> the tour ends with the stone
+    check(o[1] == "Tanaris" and table.concat(rel, ",") == "Tanaris,Desolace" and #o == 3, "tour insert/remove keeps the relative order (" .. table.concat(o, " > ") .. ")")
+    -- hearth ready and bound to Orgrimmar -> the tour ends with the stone
     local saveHZ = ns.HearthZone
     ns.HearthZone = function() return "Orgrimmar" end
     local q = { trip = { zones = { "Tanaris", "Thousand Needles" }, back = "Thunder Bluff" }, to = 999 }
@@ -7023,21 +7117,21 @@ do
     check(q.trip.hearth and q.trip.back == "Orgrimmar" and q.trip.sec > 0 and ns.TripCard(q.trip):find("hearth back", 1, true), "T6/T14: " .. ns.TripCard(q.trip))
 end
 
--- 113. roadmap stage 0: 0.2 world positions turned into map percent in game (no zone-bounds table ships), 0.3 collectors
+-- 113. world positions turned into map percent in game (no zone-bounds table ships), collectors
 -- (the game's recipe source text, own sell-through as sales a day, loot and fishing catches)
 do
-    -- 0.2: the shipped data names no stand-in, and every W row is world yards marked with its continent
+    -- the shipped data names no stand-in, and every W row is world yards marked with its continent
     for _, f in ipairs({ "Data_Trainers.lua", "Data_Recipes.lua", "Data_Farm.lua", "Data_FishPlaces.lua", "Data_Zones.lua", "Data_Drops.lua" }) do
         local h = assert(io.open("Craftify/" .. f, "r")); local body = h:read("*a"); h:close()
-        check(not body:find("STAND-IN", 1, true) and not body:find("map_bounds", 1, true), "0.2: " .. f .. " ships no zone-bounds stand-in")
+        check(not body:find("STAND-IN", 1, true) and not body:find("map_bounds", 1, true), "" .. f .. " ships no zone-bounds stand-in")
     end
     local worldRows, farmWorld = 0, 0
     for _, p in pairs(ns.NPC_PLACES) do if p.w ~= nil then worldRows = worldRows + 1 end end
     for _, list in pairs(ns.FARM_SPOTS) do for _, sp in ipairs(list) do if sp.w ~= nil then farmWorld = farmWorld + 1 end end end
-    check(worldRows > 300 and farmWorld > 500, "0.2: " .. worldRows .. " vendor rows and " .. farmWorld .. " farm spots carry world yards (w = continent)")
+    check(worldRows > 300 and farmWorld > 500, "" .. worldRows .. " vendor rows and " .. farmWorld .. " farm spots carry world yards (w = continent)")
     local mallory
     for _, t in ipairs(ns.TRAINERS[171] or {}) do if t[7] == 1215 then mallory = t end end
-    check(not mallory or (mallory.w == nil and mallory[3] == "Elwynn Forest"), "0.2: a hand fix in map percent drops the world marker (Mallory)")
+    check(not mallory or (mallory.w == nil and mallory[3] == "Elwynn Forest"), "a hand fix in map percent drops the world marker (Mallory)")
     -- the conversion: the client's answer wins, a failed pass keeps a good answer, no client -> zone middle, approx
     local saveNP, saveGM, saveCV, saveTR, saveFP = ns.NPC_PLACES, C_Map.GetMapPosFromWorldPos, CreateVector2D, ns.TRAINERS, ns.FISH_PLACES
     local saveDO = ns.DOORS; ns.TRAINERS, ns.FISH_PLACES, ns.DOORS = {}, {}, {} -- every PLACE_XY table: pairs order is random (flaky 1 in 3)
@@ -7048,17 +7142,17 @@ do
     C_Map.GetMapPosFromWorldPos = function(cont, v, ui) asked = { cont, v.x, v.y, ui }; return ui, { x = 0.4567, y = 0.123 } end
     ns.WorldPlaces()
     check(asked and asked[1] == 1 and asked[2] == 1630 and asked[3] == -4373 and asked[4] == ns.ZONE_MAP["Orgrimmar"] and row[3] == 45.7 and row[4] == 12.3 and row.wx == 1630 and not row.approx,
-        "0.2: world (1630, -4373) on continent 1 -> Orgrimmar map 45.7, 12.3 via C_Map.GetMapPosFromWorldPos")
+        "world (1630, -4373) on continent 1 -> Orgrimmar map 45.7, 12.3 via C_Map.GetMapPosFromWorldPos")
     C_Map.GetMapPosFromWorldPos = function() return nil end
     ns.WorldPlaces()
-    check(row[3] == 45.7 and row[4] == 12.3, "0.2: a later pass without map data keeps the good spot")
+    check(row[3] == 45.7 and row[4] == 12.3, "a later pass without map data keeps the good spot")
     local row2 = { "Test Vendor 2", "Orgrimmar", 1600, -4400, "H", w = 1 }
     ns.NPC_PLACES = { [990302] = row2 }
     ns.WorldPlaces()
-    check(row2[3] == 50 and row2[4] == 50 and row2.approx and row2.wx == 1600, "0.2: no map data -> the zone's middle, marked approx, world point kept for the next pass")
+    check(row2[3] == 50 and row2[4] == 50 and row2.approx and row2.wx == 1600, "no map data -> the zone's middle, marked approx, world point kept for the next pass")
     C_Map.GetMapPosFromWorldPos = function(cont, v, ui) return ui, { x = 0.25, y = 0.75 } end
     ns.WorldPlaces()
-    check(row2[3] == 25 and row2[4] == 75 and not row2.approx, "0.2: the next pass with map data fixes the approx spot")
+    check(row2[3] == 25 and row2[4] == 75 and not row2.approx, "the next pass with map data fixes the approx spot")
     ns.NPC_PLACES, C_Map.GetMapPosFromWorldPos, CreateVector2D, ns.TRAINERS, ns.FISH_PLACES = saveNP, saveGM, saveCV, saveTR, saveFP; ns.DOORS = saveDO
     -- our own bounds dump for the generator (read-only C_Map calls)
     local saveCh, saveW = C_Map.GetMapChildrenInfo, C_Map.GetWorldPosFromMapPos
@@ -7066,12 +7160,12 @@ do
     C_Map.GetWorldPosFromMapPos = function(m, v) return 1, { x = 1000 - v.x * 500, y = -3000 - v.y * 400 } end
     CreateVector2D = function(x, y) return { x = x, y = y } end
     ns.CollectMapBounds()
-    check(not (CraftifyDB.collect and CraftifyDB.collect.mapBounds), "0.2: a player's saved data keeps no map bounds")
+    check(not (CraftifyDB.collect and CraftifyDB.collect.mapBounds), "a player's saved data keeps no map bounds")
     CraftifyDB.devCollect = true; ns.CollectMapBounds(); CraftifyDB.devCollect = nil
     local b = CraftifyDB.collect.mapBounds and CraftifyDB.collect.mapBounds[1411]
-    check(b and b[1] == "Durotar" and b[2] == 1 and b[3] == 1000 and b[6] == -3400, "0.2: own uiMap bounds dump for tools/make_cleanroom.py (collect.mapBounds, developer switch)")
+    check(b and b[1] == "Durotar" and b[2] == 1 and b[3] == 1000 and b[6] == -3400, "own uiMap bounds dump (collect.mapBounds, developer switch)")
     C_Map.GetMapChildrenInfo, C_Map.GetWorldPosFromMapPos, CreateVector2D, CraftifyDB.collect.mapBounds = saveCh, saveW, saveCV, nil
-    -- 0.3 recipe source: the profession window stores the game's text for unlearned recipes, the Rare tab and RecipeWhere show it
+    -- recipe source: the profession window stores the game's text for unlearned recipes, the Rare tab and RecipeWhere show it
     local unknown
     for sp, r in pairs(ns.RECIPES) do if r[8] == "?" and r[1] == 197 then unknown = sp; break end end
     local saveTS = C_TradeSkillUI
@@ -7081,20 +7175,20 @@ do
     ns.CollectProfession()
     C_TradeSkillUI = saveTS
     local said = ns.CollectedSource(unknown)
-    check(said == "Vendor: Blimo Gadgetspring · Zone: Azshara", "0.3: the game's recipe source text stored and cleaned: " .. tostring(said))
+    check(said == "Vendor: Blimo Gadgetspring · Zone: Azshara", "the game's recipe source text stored and cleaned: " .. tostring(said))
     local lines = ns.RecipeWhere(unknown)
-    check(lines[1]:find("Blimo Gadgetspring", 1, true) ~= nil, "0.3: a '?' recipe says where the game says it comes from: " .. lines[1])
+    check(lines[1]:find("Blimo Gadgetspring", 1, true) ~= nil, "a '?' recipe says where the game says it comes from: " .. lines[1])
     CraftifyDB.collect.recipes[unknown].src = nil
     lines = ns.RecipeWhere(unknown)
-    check(lines[1]:find("being clarified", 1, true) ~= nil, "0.3: without the text it still says 'being clarified'")
-    -- 0.3 sales a day: your own measured sell-through replaces UNKNOWN_SOLD, only when there are enough sales
+    check(lines[1]:find("being clarified", 1, true) ~= nil, "without the text it still says 'being clarified'")
+    -- sales a day: your own measured sell-through replaces UNKNOWN_SOLD, only when there are enough sales
     local saveST = ns.SellThrough
     ns.SellThrough = function(id) if id == 2589 then return { enough = true, perDay = 3.5 } end return { enough = false } end
     local measured = ns.plan.ctx.soldPerDay(2589)
     local other = ns.plan.ctx.soldPerDay(2592)
     ns.SellThrough = saveST
-    check(measured == 3.5 and (other == ns.UNKNOWN_SOLD or other == 0), "0.3: own sell-through 3.5/day used where measured; elsewhere " .. tostring(other))
-    -- 0.3 loot and fishing: one count per kill (a reopened window is the same kill), drop rates for the Rare tab
+    check(measured == 3.5 and (other == ns.UNKNOWN_SOLD or other == 0), "own sell-through 3.5/day used where measured; elsewhere " .. tostring(other))
+    -- loot and fishing: one count per kill (a reopened window is the same kill), drop rates for the Rare tab
     local saveL = { GetNumLootItems, GetLootSlotLink, GetLootSourceInfo, IsFishingLoot, C_Map.GetBestMapForUnit }
     CraftifyDB.collect.loot, CraftifyDB.collect.catch = nil, nil
     GetNumLootItems = function() return 2 end
@@ -7106,23 +7200,23 @@ do
     GetLootSlotLink = function() return "|cffffffff|Hitem:999999::::::::|h[Junk]|h|r" end
     ns.CollectLoot()
     local l = CraftifyDB.collect.loot[1234]
-    check(l and l.n == 2 and l[2589] == 1 and l[999999] == nil, "0.3: loot counted once per kill, known items only: 2 kills, 1 Linen Cloth")
+    check(l and l.n == 2 and l[2589] == 1 and l[999999] == nil, "loot counted once per kill, known items only: 2 kills, 1 Linen Cloth")
     ns.ApplyCollectedLoot()
     local fd = ns.FDROPS[2589] and ns.FDROPS[2589][1]
-    check(fd and fd[1] == 1234 and fd[3] == 50 and fd[4] == 2, "0.3: own drop rate 50% of 2 loots for the Rare tab")
+    check(fd and fd[1] == 1234 and fd[3] == 50 and fd[4] == 2, "own drop rate 50% of 2 loots for the Rare tab")
     IsFishingLoot = function() return true end
     C_Map.GetBestMapForUnit = function() return 1411 end
     GetNumLootItems = function() return 1 end
     GetLootSlotLink = function() return "|cffffffff|Hitem:6291::::::::|h[Raw Brilliant Smallfish]|h|r" end
     ns.CollectLoot()
-    check(not CraftifyDB.collect.catch, "0.3: a player's fishing catches are not saved (nothing in game reads them)")
+    check(not CraftifyDB.collect.catch, "a player's fishing catches are not saved (nothing in game reads them)")
     CraftifyDB.devCollect = true; ns.CollectLoot(); CraftifyDB.devCollect = nil
     local z = CraftifyDB.collect.catch and CraftifyDB.collect.catch[1411]
-    check(not ns.ITEMS[6291] or (z and z.n == 1 and z[6291] == 1), "0.3: a fishing catch counted per zone map (developer switch)")
+    check(not ns.ITEMS[6291] or (z and z.n == 1 and z[6291] == 1), "a fishing catch counted per zone map (developer switch)")
     GetNumLootItems, GetLootSlotLink, GetLootSourceInfo, IsFishingLoot, C_Map.GetBestMapForUnit = saveL[1], saveL[2], saveL[3], saveL[4], saveL[5]
     CraftifyDB.collect.loot, CraftifyDB.collect.catch, ns.FDROPS = nil, nil, {}
 end
--- 114. route v2 steps 25-28: the target button (a player-clicked "/targetexact <name>", names learned in game, changed only
+-- 114. the target button (a player-clicked "/targetexact <name>", names learned in game, changed only
 --      out of combat), the next-item button (recipe -> writ -> crate, type item, cooldown cleared on secrets, CLICK bindings),
 --      the session block in the report, bag space with the product's partial stack, Sell greys (only at an open vendor, one
 --      slot per click, never by itself). Harness rules: secure buttons on UIParent, no secure change in combat
@@ -7152,7 +7246,7 @@ do
     check(not TB:IsShown() and TB:GetAttribute("macrotext") == "/targetexact " .. t1[1], "25: tracker off: the button hides, its key binding still targets")
     CraftifyTracker:Show()
     ns.SetPaused(true); ns.QuestButtonsApply()
-    check(TB:GetAttribute("macrotext") == "" and not TB:IsShown(), "25: paused (U6): no target")
+    check(TB:GetAttribute("macrotext") == "" and not TB:IsShown(), "25: paused: no target")
     ns.SetPaused(false); ns.mapTarget = { name = t1[1], map = 1, x = 0.5, y = 0.5 }; ns.QuestButtonsApply()
     -- in combat nothing secure changes; the change waits for PLAYER_REGEN_ENABLED
     InCombatLockdown = function() return true end
@@ -7330,9 +7424,9 @@ do
     CraftifyReport:Hide()
     CraftifyCharDB.journey[197] = saveJ
     GetLocale, UnitGUID, UnitName, strsplit, issecretvalue, CraftifyCharDB.pause = saveLoc, saveG, saveN, saveSplit, saveSV, savePaused
-    check(#forbiddenCalls == calls0, "steps 25-28: no protected action and no secure change in combat in this whole section (" .. table.concat(forbiddenCalls, ", ") .. ")")
+    check(#forbiddenCalls == calls0, "no protected action and no secure change in combat in this whole section (" .. table.concat(forbiddenCalls, ", ") .. ")")
 end
--- 115. D6 pass: (a) the quest never lists to sell what the route or this stage still buys (sim: Light Leather, a starting
+-- 115. (a) the quest never lists to sell what the route or this stage still buys (Light Leather, a starting
 --      recipe's product bought for Fine Leather Belts, was listed to sell right after the purchase: 45 buy/sell rounds in LW);
 --      (b) DP_PICK = 2: both pickers, the DP only when its own weight is DP_EDGE lower and no stock step, deterministic
 do
@@ -7351,13 +7445,13 @@ do
     for _, o in ipairs(q.objectives) do
         if o.kind == "sell" and not o.keep and not o.surplus and wanted[o.id] then bad[#bad + 1] = tostring(o.id) end
     end
-    check(wanted[2318] and #bad == 0, "D6: Light Leather on the route's list is never listed to sell (sell rows of wanted items: " .. table.concat(bad, ",") .. ")")
+    check(wanted[2318] and #bad == 0, "Light Leather on the route's list is never listed to sell (sell rows of wanted items: " .. table.concat(bad, ",") .. ")")
     CraftifyCharDB.known = saveKnown
     for k in pairs(bags) do bags[k] = nil end
     -- (b) best of two
     local function sigOf(steps) local t = {}; for _, s in ipairs(steps) do t[#t + 1] = s.spell .. "@" .. s.from .. "-" .. s.to end; return table.concat(t, " ") end
     local save = ns.DP_PICK
-    check(save == 2, "D6: the shipped picker is DP_PICK = 2 (both pickers)")
+    check(save == 2, "the shipped picker is DP_PICK = 2 (both pickers)")
     for _, line in ipairs({ 333, 171, 164, 185, 129 }) do
         local ctx = ns.Ctx(true)
         ns.DP_PICK = 0; local sw, tw = ns.LevelPlan(line, 1, 300, ctx)
@@ -7366,7 +7460,7 @@ do
         ns.DP_PICK = save
         local dp = not (tw.own or tw.finish or td.own or td.finish) and td.weight < tw.weight * (1 - ns.DP_EDGE)
         check(sigOf(sb) == sigOf(sb2) and sigOf(sb) == sigOf(dp and sd or sw) and (tb.picker == "dp") == dp,
-            "D6: line " .. line .. " picks the " .. (dp and "DP" or "walk") .. " plan (weights walk " .. math.floor(tw.weight) .. ", DP " .. math.floor(td.weight) .. "), same plan twice")
+            "line " .. line .. " picks the " .. (dp and "DP" or "walk") .. " plan (weights walk " .. math.floor(tw.weight) .. ", DP " .. math.floor(td.weight) .. "), same plan twice")
     end
 end
 -- 116. the corner grip: drag = zoom 70-150 % with the top-left corner kept, right-click = 100 %, never in combat
@@ -7572,7 +7666,7 @@ do -- dungeon doors: drops inside a dungeon pin its entrance, hover lists its mo
     for _, list in pairs(ns.REP_QUESTS) do for _, r in ipairs(list) do if r[1] == 9208 then q = r[7] end end end
     check(q == 15042, "Savage Guard quest has its giver now")
 end
-do -- QA: a local moved into a do-block or deleted but still read becomes a nil global: no error offline (the stubs
+do -- a local moved into a do-block or deleted but still read becomes a nil global: no error offline (the stubs
    -- answer everything) yet wrong or broken in game. Scan the bytecode for lowercase global reads.
     local okU, ju = pcall(require, "jit.util")
     local okB, bit = pcall(require, "bit")
@@ -7612,7 +7706,10 @@ do
             CraftifyCharDB.farm, CraftifyCharDB.quest, CraftifyCharDB.skip, CraftifyCharDB.hint = nil, {}, nil, nil
             ns.plan = nil; CraftifyCharDB.route = {}; ns.questCache = nil
             ns.Select(line); ns.SetTarget(300); ns.state.skill, ns.state.max = skill, max; ns.questCache = nil; ns.Recalc()
-            for _, o in ipairs(ns.BuildQuest().objectives) do
+            -- no quest only where no recipe covers the range without auction prices: Tailoring 280+ (its patterns are drops)
+            local q = ns.BuildQuest()
+            if not q and not (line == 197 and skill >= 280) then dead = dead or ("no quest " .. line .. "@" .. skill) end
+            for _, o in ipairs(q and q.objectives or {}) do
                 if not o.done then
                     rows = rows + 1
                     if not ns.QuestAct(o) and o.kind ~= "bank" and o.kind ~= "mail" and o.kind ~= "target" then
@@ -7696,9 +7793,144 @@ do
     check(CraftifyDB.perf == nil and CraftifyDB.perfLog == nil, "perf off: stops and clears")
     print, debugprofilestop = saveP, saveD
 end
+-- trainers, vendors and rows that must never send you the wrong way or promise a click that does nothing
+do
+    local saveSaw, saveHZ, saveF, saveGuid, saveP = CraftifyDB.trainerSaw, ns.HereZone, ns.Faction, UnitGUID, print
+    ns.HereZone = function() return "Orgrimmar" end
+    ns.Faction = function() return "H" end
+    UnitGUID = function(u) return u == "player" and "Player-1-ME" or nil end
+    -- another character's complete list of Zamja without Smoked Bear Meat: the window hid what that character knew
+    local bear = ns.RECIPES[2541]
+    CraftifyDB.trainerSaw = { [3399] = { spells = {}, ranks = {}, line = 185, skill = 300, avail = true, unavail = true, who = "Player-1-ALT" } }
+    local alt = ns.NearestTrainers(185, bear[4], 1, 2541)[1]
+    CraftifyDB.trainerSaw[3399].who = "Player-1-ME"
+    local mine = ns.NearestTrainers(185, bear[4], 3, 2541)
+    local stillZamja = false
+    for _, t in ipairs(mine) do if t[7] == 3399 then stillZamja = true end end
+    check(alt and alt[7] == 3399 and not stillZamja, "a trainer here lacking a recipe on another character's list is still sent to; on your own list he is not ("
+        .. tostring(alt and alt[1]) .. ")")
+    CraftifyDB.trainerSaw = nil
+    -- Goldthorn Tea (Cooking 175): Expert Cooking is a book, so the 150 trainers teach the higher recipes too
+    local tea = ns.NearestTrainers(185, 175, 1, 13028)[1]
+    check(tea ~= nil, "a Cooking recipe above the trainers' tier still has a trainer: " .. tostring(tea and tea[1]))
+    -- a taught-by list with only the other side's trainers: an Alliance alchemist still gets an Alliance trainer
+    ns.Faction = function() return "A" end; ns.HereZone = function() return "Stormwind City" end
+    local lion = ns.NearestTrainers(171, ns.RECIPES[2329][4], 3, 2329)
+    local allA = #lion > 0
+    for _, t in ipairs(lion) do if ns.TrainerSide(t) == "H" then allA = false end end
+    check(allA, "taught-by list of Horde trainers only: the Alliance gets its own trainers (" .. #lion .. ")")
+    -- plain goods whose known sellers are the other side's keep the item's own vendor price, with no seller named; a
+    -- recipe item without a seller is no vendor good
+    local logsH, sellerH = ns.Vendor(272941, "H")
+    local logsA, sellerA = ns.Vendor(272941, "A")
+    check(logsH ~= nil and sellerH ~= nil and logsA ~= nil and sellerA == nil and ns.Vendor(18487, "H") == nil and ns.Vendor(18487, "A") == nil,
+        "goods sold by the other side's vendors: a price without a seller; a pattern nobody sells: no vendor price")
+    -- Recipe: Shadow Oil: Bliztik stands in Westfall, an Alliance zone, so a Horde row never sends you to him
+    ns.Faction = function() return "H" end; ns.HereZone = function() return "Westfall" end
+    local g = ns.VendorGroups({ { id = 6068, source = "vendor", count = 1, price = 1500 } }, "H", "Westfall", function() return 0 end)[1]
+    check(not g or g.npc ~= 2481, "a neutral vendor in the other side's zone is not your vendor: " .. tostring(g and g.name))
+    -- one NPC's reputation price stays with that NPC
+    local saveNF, saveVF = CraftifyCharDB.npcFactor, CraftifyCharDB.vendorFactor
+    CraftifyCharDB.npcFactor, CraftifyCharDB.vendorFactor = { [3399] = 0.9 }, 1
+    check(ns.VendorFactor(3399) == 0.9 and ns.VendorFactor(4552) == 1 and ns.TrainerFactor(3399) == 0.9, "a price factor applies to the NPC it was seen at")
+    CraftifyCharDB.npcFactor, CraftifyCharDB.vendorFactor = saveNF, saveVF
+    -- quest rows without an NPC on the map: the click still says or shows something
+    local said = {}
+    print = function(s) said[#said + 1] = s end
+    ns.QuestAct({ kind = "learn", spell = 13028 })()
+    check(said[1] and said[1]:find("No trainer of your side", 1, true), "a learn row without a trainer: the click says what to do: " .. tostring(said[1]))
+    print = saveP
+    local P = ns.Panel
+    local saveTab = P.tab
+    ns.QuestAct({ kind = "vendor", id = 2320, need = 1, got = 0, npc = { any = true } })()
+    check(P.tab == "shop" and P.shopFocus == 2320, "an any-vendor row: the click opens Shopping on the item")
+    P.tab = saveTab
+    -- a writ row with no click: its tooltip promises none
+    local wid, w = next(ns.WRITS)
+    local tl = {}
+    local oldAdd = GameTooltip.AddLine
+    GameTooltip.AddLine = function(_, t) tl[#tl + 1] = t end
+    pcall(ns.OrderTip, { state = "buy", item = 0, n = 1, w = w, id = wid }, false)
+    GameTooltip.AddLine = oldAdd
+    local promise = false
+    for _, t in ipairs(tl) do if tostring(t):find("Click:", 1, true) then promise = true end end
+    check(not promise, "a writ row without a click: no click line in its tooltip")
+    CraftifyDB.trainerSaw, ns.HereZone, ns.Faction, UnitGUID = saveSaw, saveHZ, saveF, saveGuid
+end
+-- a dropped profession's cooldown timer goes at the next profession window; one you still have stays
+do
+    local saveGPI, saveCD = GetProfessionInfo, CraftifyDB.cooldowns
+    CraftifyDB.cooldowns = nil
+    ns.CooldownStore(17187, 3600)
+    GetProfessionInfo = function() return "Alchemy", 0, 300, 300, 0, 0, 171 end
+    ns.CooldownScan()
+    local key = next(CraftifyDB.cooldowns)
+    local kept = CraftifyDB.cooldowns[key][17187] ~= nil
+    GetProfessionInfo = function() return "Tailoring", 0, 300, 300, 0, 0, 197 end
+    ns.CooldownScan()
+    check(kept and CraftifyDB.cooldowns[key][17187] == nil, "cooldowns: a dropped profession's timer is removed, a kept one stays")
+    GetProfessionInfo, CraftifyDB.cooldowns = saveGPI, saveCD
+end
+-- at the rank cap with nothing to craft below the next rank (mining 225/225): the rank row, and the level it needs
+do
+    local saveState = { ns.state.skill, ns.state.max, ns.state.target }
+    local saveLevel = UnitLevel
+    ns.state.skill, ns.state.max, ns.state.target = 225, 225, 300
+    UnitLevel = function() return 40 end
+    local out = {}
+    local shown = ns.CapRankRow(out)
+    UnitLevel = function() return 34 end
+    local out2 = {}
+    ns.CapRankRow(out2)
+    ns.state.skill = 200
+    local below = ns.CapRankRow({})
+    check(shown and out[1].kind == "rank" and out[1].cap == 225 and #out == 1 and out2[2] and out2[2].text:find("level 35", 1, true) and not below,
+        "at the cap with no step: the next rank's row, blocked by level when it must be; below the cap no row")
+    ns.state.skill, ns.state.max, ns.state.target = saveState[1], saveState[2], saveState[3]
+    UnitLevel = saveLevel
+    -- both primary slots taken: no learn row for a third primary profession; secondary ones stay free
+    local saveGP = GetProfessions
+    GetProfessions = function() return 1, 2 end
+    local full, cook = ns.PrimarySlotsFull(197), ns.PrimarySlotsFull(185)
+    GetProfessions = function() return 1 end
+    local one = ns.PrimarySlotsFull(197)
+    GetProfessions = function() return 1, 2 end
+    local saveGPI = GetProfessionInfo
+    GetProfessionInfo = function(i) return "x", nil, 1, 75, 0, 0, i == 1 and 197 or 164 end
+    local held = ns.PrimarySlotsFull(197)
+    GetProfessionInfo = saveGPI
+    GetProfessions = saveGP
+    check(full and not cook and not one and not held, "primary slots: two taken blocks a third primary, never Cooking, never one you hold")
+end
+-- fishing: trainers by the zone you stand in (its English name), your capital before the far zones
+do
+    local saveHZ = ns.HereZone
+    ns.HereZone = function() return "Undercity" end
+    ns.Select(ns.FISHING); ns.Panel:Show(); ns.lastError = nil; ns.Panel.Render()
+    local first, after
+    for _, d in ipairs(ns.Panel.lastItems or {}) do
+        if d.kind == "hint" and tostring(d.text):find("any fishing trainer", 1, true) then after = true
+        elseif after and d.kind == "vendor" then first = d.group.name; break end
+    end
+    check(ns.lastError == nil and first == "Armand Cromwell", "fishing in Undercity: its own trainer first (" .. tostring(first) .. ")")
+    ns.HereZone = saveHZ
+end
+-- a miner at the cap below the level the next rank needs: the blocked stage, not "mine up to N"
+do
+    CraftifyCharDB.farm = nil; ns.plan = nil; CraftifyCharDB.route = {}; ns.Select(186); ns.SetTarget(225)
+    ns.state.skill, ns.state.max = 150, 150
+    ns.plan.steps = { { spell = 3308, from = 155, to = 170, crafts = 15, mean = 15, net = 0, unit = 0, learn = 0 } }
+    ns.plan.total.gaps = {}; ns.questCache = nil
+    local q = ns.BuildQuest({ skill = 150, max = 150, level = 19, zone = "Orgrimmar", faction = "H", known = {},
+                              have = function() return 0 end, owned = function() return 0 end, inMail = function() return 0 end,
+                              inBags = function() return 0 end })
+    check(q ~= nil and q.blocked ~= nil and q.blocked.level == 20, "mining 150/150 at level 19: the stage says the rank is blocked by level ("
+        .. tostring(q and q.blocked and q.blocked.level) .. ")")
+    ns.plan = nil; CraftifyCharDB.route = {}; ns.questCache = nil
+end
 io.write("ALL PASSED" .. string.char(10))
 
--- ---------- dump what the player sees (for testers): lua5.1 tests/Craftify_ui_test.lua dump ----------
+-- ---------- dump what the player sees: lua5.1 tests/Craftify_ui_test.lua dump ----------
 if arg and arg[1] == "dump" then
     local out = {}
     local function clean(t)

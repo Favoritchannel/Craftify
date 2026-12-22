@@ -1,12 +1,13 @@
 -- Craftify. Copyright (c) 2026 Favoritchannel. License: GPL-2.0-or-later (see LICENSE and NOTICE).
--- Route changes the player can see: plan-level hysteresis outside a commitment,
+-- Route changes you can see: plan-level hysteresis outside a commitment,
 -- big-shock offers inside one ([Show changes] [Keep my plan]), forced changes with [OK] [Undo 60s], and 10 s diff marks.
--- Information only: every button is the player's click; nothing is bought or crafted.
+-- Information only: every button is your own click; nothing is bought or crafted.
 local _, ns = ...
 local safe = ns.safe
 
 ns.SWITCH_MIN, ns.SWITCH_SHARE, ns.SWITCH_STEP = 2500, 0.07, 1000 -- 25s or 7% of the route, + 10s per changed step
 ns.OFFER_GAP, ns.UNDO_TIME, ns.DIFF_TIME = 600, 60, 10            -- one optional offer per 10 min; Undo 60 s; marks 10 s
+ns.OFFER_AGE, ns.PRICE_OLD = 6 * 3600, 86400                      -- a commitment this old takes any paying offer; prices this old get a reminder
 
 local function shape(steps) local o = {}; for _, s in ipairs(steps or {}) do o[#o + 1] = s.spell .. "-" .. s.to end; return table.concat(o, " ") end
 local function routeOf(steps) local o = {}; for _, s in ipairs(steps) do if not s.afterGap then o[#o + 1] = { spell = s.spell, from = s.from, to = s.to } end end; return o end
@@ -26,7 +27,7 @@ local function spellSet(steps) local o = {}; for _, s in ipairs(steps) do o[s.sp
 function ns.SwitchGain(line, old, new, ctx)
     local mo, mn = ns.RouteCost(line, routeOf(old), ctx), ns.RouteCost(line, routeOf(new), ctx)
     if mo.unknown > 0 then return nil end
-    -- what you hold counts at its resale value (rule 4), not its price: a route using your stock costs that much less; the
+    -- what you hold counts at its resale value, not its price: a route using your stock costs that much less; the
     -- stock only the old route uses is what switching wastes
     local no, nn, waste = needOf(old), needOf(new), 0
     local function credit(need)
@@ -48,7 +49,7 @@ function ns.SwitchGain(line, old, new, ctx)
     return (mo.net - co) - (mn.net - cn), cost, { old = mo.net - co, new = mn.net - cn, waste = waste, changed = changed }
 end
 
--- rule 8 / route v2 K8: outside a commitment the route on screen stays unless the new one beats it by more than the
+-- outside a commitment the route on screen stays unless the new one beats it by more than the
 -- switching cost, at this price version AND again at a later, distinct one (back-to-back events carry no new evidence;
 -- never A -> B -> A without a player action). The waiting challenger is saved in route[line].pending = {shape, gain,
 -- priceV}, so it survives /reload; another challenger replaces it. Returns the old steps (re-priced) to keep, or nil.
@@ -66,8 +67,8 @@ function ns.HoldRoute(prev, steps, from, ctx, total)
     CraftifyCharDB.route = CraftifyCharDB.route or {}
     local sv = CraftifyCharDB.route[line] or {}
     CraftifyCharDB.route[line] = sv
-    if chapter(prev.from or from) ~= chapter(from) then sv.pending = nil; return nil end -- a new chapter: a breakpoint (rule 3)
-    -- S7: own stock and a finish from stock no longer win at once
+    if chapter(prev.from or from) ~= chapter(from) then sv.pending = nil; return nil end -- a new chapter: a breakpoint
+    -- own stock and a finish from stock no longer win at once
     local old = ns.TrimSteps(prev.steps, from, ctx)
     local sh = shape(steps)
     if not old or shape(old) == sh then sv.pending = nil; return nil end
@@ -86,7 +87,7 @@ function ns.HoldRoute(prev, steps, from, ctx, total)
     return old
 end
 
--- ---------- what the player sees ----------
+-- ---------- what you see ----------
 ns.routeBanner = nil -- { line, t, reason, kind = "info"/"forced"/"offer", diff, gain }
 local pinned = {} -- an Undo: these steps hold for the line until they end, the target changes or you recalculate
 function ns.PinnedSteps(line, from, ctx)
@@ -108,7 +109,7 @@ local function diffOf(old, new)
     table.sort(d.moved, function(a, b) return a[1] < b[1] end)
     return d
 end
--- why a committed step can't go on (rule 12's fixed list)
+-- why a committed step can't go on (a fixed list)
 local function forcedReason(spell, ctx)
     local r = ns.RECIPES[spell]
     if not r then return "price changed" end
@@ -118,7 +119,7 @@ local function forcedReason(spell, ctx)
     return "price changed"
 end
 -- after every plan: a structural change gets one banner line with its reason and 10 s of diff marks; a committed step that
--- vanished is a forced change with Undo. Skill-ups are reality: the plan follows quietly (rule 10).
+-- vanished is a forced change with Undo. Skill-ups are reality: the plan follows quietly.
 function ns.NoteChange(prev, steps, from, committed, why, ctx)
     local old = {}
     for _, s in ipairs(prev.steps or {}) do if s.to > from then old[#old + 1] = s end end
@@ -140,10 +141,10 @@ function ns.NoteChange(prev, steps, from, committed, why, ctx)
     end
 end
 
--- rule 9, inside a commitment: when prices moved, look at the free route once; a committed reagent at 2x its price or a
+-- inside a commitment: when prices moved, look at the free route once; a committed reagent at 2x its price or a
 -- route 2x cheaper (and the saving beats the switching cost) becomes an offer. One per 10 min, never during a cast or at the
 -- auction; a rejected offer comes back only if it saves twice as much.
--- S6: the offer state is saved per line (route[line].offer = {rejected = {shape -> {gain, priceV}}, offeredAt, checkedAt}),
+-- the offer state is saved per line (route[line].offer = {rejected = {shape -> {gain, priceV}}, offeredAt, checkedAt}),
 -- so a /reload neither repeats a rejected offer nor forgets the 10-min gap. A rejected shape returns only at >= 2x its gain
 -- and a newer priceV.
 local function offerState(line)
@@ -178,31 +179,34 @@ function ns.OfferCheck(line, steps, from, ctx, stamp, committed)
     if not gain or gain <= cost or ns.OfferRejected(line, shape(alt), gain) then return end
     local doubled = false
     for id, p in pairs(committed.prices or {}) do local b = ctx.buy(id); if b and p > 0 and b >= 2 * p then doubled = true end end
-    if not (doubled or info.new * 2 <= info.old) then return end
+    -- back hours later with a newer price check: any route that pays for the switch is offered, no shock needed
+    local refreshed = committed.t and now - committed.t >= ns.OFFER_AGE and type(committed.planV) == "table"
+        and (ns.PlanV and ns.PlanV()[1] or 0) > (committed.planV[1] or math.huge)
+    if not (doubled or info.new * 2 <= info.old or refreshed) then return end
     os_.offeredAt = now
     ns.routeBanner = { line = line, t = now, kind = "offer", reason = "price changed", gain = gain, diff = diffOf(steps, alt), alt = alt, altTotal = altTotal }
-    ns.Log({ k = "route", why = "offer", line = line, skill = from, rule = doubled and "offer: reagent x2" or "offer: route 2x cheaper",
+    ns.Log({ k = "route", why = "offer", line = line, skill = from, rule = doubled and "offer: reagent x2" or info.new * 2 <= info.old and "offer: route 2x cheaper" or "offer: newer prices",
              old = shape(steps), new = shape(alt), gain = math.floor(gain) })
 end
 
--- S8: the scope ended; the carried-over list stays and the next stage's fresh plan is offered ([Show changes] [Keep my plan])
+-- the scope ended; the carried-over list stays and the next stage's fresh plan is offered ([Show changes] [Keep my plan])
 function ns.StageOffer(line, kept, alt, altTotal, from, ctx)
     if not alt or shape(alt) == shape(kept) then return end
     local gain = ns.SwitchGain(line, kept, alt, ctx)
     if gain and gain <= 0 then return end -- not cheaper: nothing worth a banner
-    if ns.OfferRejected(line, shape(alt), gain) then return end -- S6: "Keep my plan" holds across /reload
+    if ns.OfferRejected(line, shape(alt), gain) then return end -- "Keep my plan" holds across /reload
     ns.routeBanner = { line = line, t = safe(time) or 0, kind = "offer", reason = "stage finished", gain = math.max(0, gain or 0),
                        diff = diffOf(kept, alt), alt = alt, altTotal = altTotal }
     ns.Log({ k = "route", why = "offer", line = line, skill = from, rule = "offer: next stage", old = shape(kept), new = shape(alt) })
 end
 
--- the player's answers
+-- your answers
 function ns.OfferAccept()
     local b = ns.routeBanner
     if not b then return end
     local sv = CraftifyCharDB.route and CraftifyCharDB.route[b.line]
     if b.kind == "offer" and sv then
-        -- S6: accept installs exactly the offered steps (no new plan): into the commitment, else as the frozen proposal
+        -- accept installs exactly the offered steps (no new plan): into the commitment, else as the frozen proposal
         local c = ns.CommitLeft() and sv.committed
         if c then
             ns.CommitPatch(b.line, function(cc) cc.steps, cc.total = ns.StepsSave(b.alt), ns.TotalSave(b.altTotal) or cc.total end)
@@ -230,7 +234,7 @@ end
 function ns.RouteUndo()
     local b = ns.routeBanner
     if not (b and b.kind == "forced" and b.undo) then return end
-    -- S1: inside a commitment the Undo is written into it (a /reload keeps the old steps too); outside, a pin in memory
+    -- inside a commitment the Undo is written into it (a /reload keeps the old steps too); outside, a pin in memory
     if ns.CommitPatch and ns.CommitLeft() then ns.CommitPatch(b.line, function(c) c.steps = ns.StepsSave(b.undo) end)
     else pinned[b.line] = { steps = b.undo, to = b.to } end
     ns.Log({ k = "route", why = "you asked", line = b.line, rule = "undo forced change" })
@@ -247,8 +251,15 @@ local REASON = { ["sold out"] = "sold out", ["price changed"] = "price changed",
 -- the banner rows at the top of the Quest and Leveling lists (UI.lua's hint rows; clicks are the buttons)
 function ns.RouteBanner(items)
     local b = ns.routeBanner
-    if not (b and ns.plan and b.line == ns.plan.line) then return end
-    if b.kind == "offer" and ns.Paused and ns.Paused() then return end -- U6: an offer waits until you resume
+    if not (b and ns.plan and b.line == ns.plan.line) then
+        -- no banner: prices checked over a day ago get a reminder, a fresh check may find a cheaper route
+        local at = ns.plan and math.max(ns.plan.priceAge or 0, CraftifyDB.auctionatorAt or 0) or 0
+        if at > 0 and (safe(time) or 0) - at >= ns.PRICE_OLD then
+            table.insert(items, 1, { kind = "hint", text = "|cffff8c4d" .. ns.Tr("Prices are over a day old and may have changed. Open the Auction House and press Check prices (or run Auctionator's Scan): Craftify recalculates and offers a cheaper route if there is one.") .. "|r" })
+        end
+        return
+    end
+    if b.kind == "offer" and ns.Paused and ns.Paused() then return end -- an offer waits until you resume
     local age = (safe(time) or 0) - b.t
     local rows = {}
     local reason = ns.Tr(REASON[b.reason] or "price changed")

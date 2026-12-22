@@ -109,7 +109,7 @@ local function checkbox(col, name, isOn, set, x, w)
 end
 
 local L, R = column(16), column(16 + COL_W + 18)
--- a new rule: a new route. The step you already bought for stays committed (stress F8, rule 9: bought mats are used
+-- a new rule: a new route. The step you already bought for stays committed (bought mats are used
 -- first); everything after it is planned under the new rule.
 local function replan(full) -- full: the route mode changed, nothing of the old route is kept
     local line, skill = ns.state.line, ns.state.skill
@@ -132,7 +132,7 @@ dropdown(L, "Theme", { { "obsidian", "Obsidian" }, { "leather", "Leather" }, { "
 local langDD = dropdown(L, "Language", { { "en", "English" }, { "ru", "Русский" }, { "ua", "Українська" }, { "de", "Deutsch" }, { "fr", "Français" }, { "es", "Español" }, { "pt", "Português" } },
     function(k) return ns.Lang() == k end, function(k) ns.SetLang(k) end)
 langDD.pinFont = ns.FONTS.craftify.bold -- "Русский" stays readable under a Latin-only EN font
--- T6: a font per language (Theme.lua ns.FONTS)
+-- a font per language (Theme.lua ns.FONTS)
 local fonts = {}
 for _, k in ipairs(ns.FONT_ORDER) do fonts[#fonts + 1] = { k, ns.FONTS[k].label } end
 dropdown(L, "Font", fonts, function(k) return ns.FontKey() == k end,
@@ -148,9 +148,9 @@ do -- no preview line (the open window already shows the font); a font missing a
     end
 end
 dropdown(L, "Route", { { "budget", "Budget" }, { "balanced", "Balanced" }, { "fast", "Fast" } }, -- what your time is worth (Prices.lua ROUTE_MODES)
-    function(k) return (ns.ROUTE_MODES[CraftifyDB.routeMode or ""] and CraftifyDB.routeMode or "balanced") == k end,
-    function(k) CraftifyDB.routeMode = k; CraftifyDB.modeChosen = true; ns.ApplyRouteMode(k); replan(true) end) -- U12: your pick always wins
-dropdown(L, "Materials", { { "buy", "Buy them" }, { "auto", "Cheapest way" }, { "farm", "Farm them myself" } }, -- the player's "Jedi path": farm, buy only thread
+    function(k) return (ns.ROUTE_MODES[ns.RouteMode()] and ns.RouteMode() or "balanced") == k end,
+    function(k) CraftifyDB.routeMode = k; CraftifyDB.modeChosen = true; ns.ApplyRouteMode(k); replan(true) end) -- your pick always wins
+dropdown(L, "Materials", { { "buy", "Buy them" }, { "auto", "Cheapest way" }, { "farm", "Farm them myself" } }, -- farm everything, buy only what can't be farmed (thread)
     function(k) local f = CraftifyCharDB.farm; return (f == "auto" and "auto" or f and "farm" or "buy") == k end,
     function(k) CraftifyCharDB.farm = (k == "farm") or (k == "auto" and "auto") or nil; replan() end)
 dropdown(L, "Selling", { { "writs", "Vendor, orders at AH" }, { "ah", "Auction + vendor" }, { "vendor", "Vendor only" } },
@@ -209,7 +209,7 @@ local npc = checkbox(R, "? over NPCs", function()
         if InCombatLockdown() then ns.platesPending = true elseif ns.FriendlyPlates then ns.FriendlyPlates(v) end
     end)
 tipOn(npc, "? over NPCs", "Shows the game's friendly name plates, so the violet \"?\" can stand over the NPC the quest sends you to.")
--- after combat only a click that combat blocked is applied, once; the player's own plate switches (Shift+V, game options)
+-- after combat only a click that combat blocked is applied, once; your own plate switches (Shift+V, game options)
 -- are never forced back
 local regen = CreateFrame("Frame")
 regen:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -219,7 +219,7 @@ function ns.PlatesAfterCombat()
     if CraftifyDB and CraftifyDB.npcPlates ~= nil and ns.FriendlyPlates then ns.Try("plates", ns.FriendlyPlates, CraftifyDB.npcPlates) end
 end
 regen:SetScript("OnEvent", function() ns.PlatesAfterCombat() end)
-local ench = checkbox(R, "\"Enchant, no question\" button", function() return CraftifyDB.enchantBtn == true end, -- off by default (review)
+local ench = checkbox(R, "\"Enchant, no question\" button", function() return CraftifyDB.enchantBtn == true end, -- off by default
     function(v) CraftifyDB.enchantBtn = v or nil; if ns.EnchantButtonUpdate then ns.Try("enchant button", ns.EnchantButtonUpdate) end end)
 tipOn(ench, "Enchant, no question", "Click: Enchant. When the game asks to replace the enchant, click again: Yes. Same item over and over for skill, no mouse travel. Never answers any other question.")
 -- Announce (Announce.lua: guild, party, raid only; never say, yell or channels)

@@ -1,12 +1,12 @@
 -- Craftify. Copyright (c) 2026 Favoritchannel. License: GPL-2.0-or-later (see LICENSE and NOTICE).
--- Craftsman's Writs board v2 (route v2 steps 12, 15, 20): every writ known
+-- Craftsman's Writs board v2: every writ known
 -- grouped by the profession that makes the item, one state per writ (turn in / craft / learn /
 -- recipe / skill / buy / done), buy vs craft, "craft it myself" orders for the Purchases tab, and Waylaid Crates with their
--- bundles priced. Rewards (reputation, pouch) only from what you actually received (D3: "?" until then). Information only.
+-- bundles priced. Rewards (reputation, pouch) only from what you actually received ("?" until then). Information only.
 local _, ns = ...
 local safe = ns.safe
 
--- names and ids from the player's auction scan (the opened writ is a random order)
+-- names and ids from an auction scan (the opened writ is a random order)
 ns.SEALED_WRITS = { { 262888, "Sealed Journeyman's Writ" }, { 262889, "Sealed Expert's Writ" }, { 262890, "Sealed Artisan's Writ" } }
 ns.SEALED_IDS = { [262888] = true, [262889] = true, [262890] = true, [22568] = true }
 -- where filled crates go: your side's supply camp
@@ -72,7 +72,7 @@ local function writOnAH(id)
 end
 ns.WritOnAH = writOnAH
 
--- copies you can hand in: bound ones are refused by the customer (W10); without the bag API every copy counts
+-- copies you can hand in: bound ones are refused by the customer; without the bag API every copy counts
 function ns.HaveUnbound(id)
     local api = C_Container
     if not (api and api.GetContainerNumSlots and api.GetContainerItemInfo) then return ns.Have(id) end
@@ -126,12 +126,12 @@ function ns.WritBoard(ctx, me)
         if canCraft and (not row.buy or row.craft <= row.buy) then row.cost, row.costSrc = row.craft, "craft"
         elseif row.buy then row.cost, row.costSrc = row.buy, "buy" end
         if row.cost then row.est = (row.writ or 0) + row.cost * n end
-        row.pricey = ns.WritPricey(row, rr) -- W19: only with a collected receipt path
+        row.pricey = ns.WritPricey(row, rr) -- only with a collected receipt path
         rows[#rows + 1] = row
     end
     -- an unknown writ's reputation, estimated from the writs of the same rank you turned in (the game's rank bands
     -- by the item's skill: 75 / 150 / 225). Only your own hand-ins count; none in that rank yet = "rep ?"
-    -- no hand-in of that rank yet: the rank's base reward from public guides, Journeyman 175 / Expert 225 /
+    -- no hand-in of that rank yet: the rank's base reward, Journeyman 175 / Expert 225 /
     -- Artisan 300
     local function band(row) local r = row.spell and ns.RECIPES[row.spell]; return r and math.min(4, math.floor((r[4] or 0) / 75) + 1) end
     local seen = {}
@@ -146,7 +146,7 @@ function ns.WritBoard(ctx, me)
         local need = WRIT_RANK_LEVEL[band(row) or 0]
         if need and type(lvl) == "number" and lvl < need and not row.done then row.needLevel = need end
     end
-    -- the player's order (CraftifyDB.writSort): nil = cheapest first; "value" = least gold per reputation point; "rep" = most
+    -- your sort order (CraftifyDB.writSort): nil = cheapest first; "value" = least gold per reputation point; "rep" = most
     -- reputation first, whatever it costs. Unknown price or reputation goes last; ties fall through to the cheapest order.
     local mode = CraftifyDB and CraftifyDB.writSort
     local function metric(r)
@@ -155,7 +155,7 @@ function ns.WritBoard(ctx, me)
         if mode == "rep" then return rep and -rep or nil end
     end
     table.sort(rows, function(a, b)
-        if a.order ~= b.order then return a.order end -- your orders pinned on top (W24)
+        if a.order ~= b.order then return a.order end -- your orders pinned on top
         if mode and (a.state == "done") ~= (b.state == "done") then return b.state == "done" end
         local ma, mb = mode and metric(a), mode and metric(b)
         if mode and (ma ~= nil) ~= (mb ~= nil) then return ma ~= nil end
@@ -253,11 +253,11 @@ function ns.WritScanList(ctx, me)
     return ids, need
 end
 
--- ---------- "craft it myself": orders, kept apart from the leveling route (W11-W14) ----------
+-- ---------- "craft it myself": orders, kept apart from the leveling route ----------
 function ns.ToggleOrder(writ)
     local o = orders()
     if o[writ] then o[writ] = nil else o[writ] = { t = time() } end
-    ns.Changed() -- a redraw only: never a re-plan, never a commitment (W14)
+    ns.Changed() -- a redraw only: never a re-plan, never a commitment
     return o[writ] ~= nil
 end
 -- how many items an order makes: the writ's count until you change it
@@ -292,7 +292,7 @@ function ns.OrderList()
     table.sort(out, function(a, b) return a[1] < b[1] end)
     return out
 end
--- order materials summed per item, on top of what the route keeps (S9): { id, need (orders), route }
+-- order materials summed per item, on top of what the route keeps: { id, need (orders), route }
 function ns.OrderNeeds()
     local by, list = {}, {}
     for _, w in ipairs(ns.OrderList()) do
@@ -304,7 +304,7 @@ function ns.OrderNeeds()
     table.sort(list, function(a, b) return a.id < b.id end)
     return list
 end
--- a purchase for your orders only (the route already has what it needs): never commits or re-plans (S2, W14).
+-- a purchase for your orders only (the route already has what it needs): never commits or re-plans.
 -- counted = how many of this purchase the counts already include
 function ns.OrderBuy(id, counted)
     local wanted = false
@@ -369,17 +369,17 @@ function ns.OrderShopRows(out)
             local m = total[m0.id] or { id = m0.id, need = m0.need, route = 0 }
             local price = ctx.buy(m.id) or 0
             local split = string.format(ns.Tr("route %d · orders %d"), m.route, m.need)
-            local more = math.max(0, m.route + m.need - ns.Have(m.id)) -- W15: the exact top-up for the orders
+            local more = math.max(0, m.route + m.need - ns.Have(m.id)) -- the exact top-up for the orders
             out[#out + 1] = { kind = "shop", id = m.id, count = m.route + m.need, price = price, ah = true, order = true, source = split,
                 sub = function() return split .. (more > 0 and ("  · " .. string.format(ns.Tr("%d more"), more)) or "") .. (price > 0 and ("  · ~" .. ns.Money(price, true)) or "") end }
             if ns.SoldOut(m.id, ctx) then out1 = m.id end
         end
-        local p = out1 and ctx.buy(w[2]) -- W15: a material sold out after your check: the finished item instead, when it has a price
+        local p = out1 and ctx.buy(w[2]) -- a material sold out after your check: the finished item instead, when it has a price
         if p then out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("%s: none on the auction, buy the finished item instead (~%s)"), ns.ClientItemName(out1), ns.Money(p * ns.OrderCount(w), true)) } end
     end
 end
 
--- ---------- Waylaid Crates (W18): filled with ONE bundle from the list on the crate ----------
+-- ---------- Waylaid Crates: filled with ONE bundle from the list on the crate ----------
 -- every crate known: the shipped ids and the ones you saw
 function ns.CrateIds()
     local set, out = {}, {}
@@ -489,9 +489,9 @@ function ns.CrateRows(out)
     end
 end
 
--- ---------- route v2 step 19 (W20-W24): the turn-in run for the writs you hold, and one quest per held writ ----------
+-- ---------- the turn-in run for the writs you hold, and one quest per held writ ----------
 -- held = the writ in your bags, its quest in your log, or a "craft it myself" order; a place is known once you saw the
--- customer (W4). The run is a zone order kept in CraftifyCharDB.writs.run (W23): a held writ's new zone goes in at its
+-- customer. The run is a zone order kept in CraftifyCharDB.writs.run: a held writ's new zone goes in at its
 -- cheapest place after the current stop, a finished zone leaves in place; a full re-order only at a new writV (a finished
 -- sweep or "Recalculate").
 local function onQuest(w)
@@ -633,7 +633,7 @@ function ns.WritPlanRows(out, plan, order)
     for i = #plan.stops + 1, #(order or {}) do names[#names + 1] = ns.ZoneName(order[i]) end
     if names[1] then add(ns.Tr("Hand in: ") .. table.concat(names, " > ")) end
 end
--- the stop zones in run order, the seconds, whether a time was estimated, and the first stop's AH (buying first, T9)
+-- the stop zones in run order, the seconds, whether a time was estimated, and the first stop's AH (buying first)
 function ns.WritRun(rows)
     local held, zones, set, buy = ns.WritHeld(rows), {}, {}, false
     for _, row in ipairs(held) do
@@ -670,7 +670,7 @@ function ns.WritRun(rows)
     end
     if type(run) ~= "table" or run.v ~= v or type(run.order) ~= "table" then
         run = { v = v, order = (ns.OrderStops(zones, start, { side = side, first = first })) }
-    else -- W23: insert / remove in place, never a re-order; the auction joins first
+    else -- insert / remove in place, never a re-order; the auction joins first
         local want = { first }
         for _, z in ipairs(zones) do want[#want + 1] = z end
         run.order = ns.TourKeep(first and run.order[1] ~= first and { first, unpack(run.order) } or run.order, want, side)
@@ -714,7 +714,8 @@ function ns.OrderClick(row, learnAct, fallback)
     return learnAct or fallback, nil
 end
 -- its tooltip: the game's item tooltip, then how to get the recipe, the materials in your bags and what a click does
-function ns.OrderTip(row)
+-- (canClick: the row has a click; the customer's place is only known after the first hand-in)
+function ns.OrderTip(row, canClick)
     if row.item > 0 then pcall(GameTooltip.SetItemByID, GameTooltip, row.item) else GameTooltip:AddLine(ns.WritName(row)) end
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine(ns.WritStateDetail(row), 1, 0.82, 0, true)
@@ -726,7 +727,9 @@ function ns.OrderTip(row)
         GameTooltip:AddLine(ns.Tr("Materials: "), 1, 0.82, 0)
         for _, m in ipairs(mats) do GameTooltip:AddDoubleLine(ns.ClientItemName(m.id), math.min(ns.Have(m.id), m.need) .. "/" .. m.need, 1, 1, 1, 1, 1, 1) end
     end
-    GameTooltip:AddLine(row.state == "craft" and ns.Tr("Click: open the recipe in your profession window.") or ns.Tr("Click: the next step (trainer, recipe or customer on the map)."), 0.5, 1, 0.5, true)
+    if canClick then
+        GameTooltip:AddLine(row.state == "craft" and ns.Tr("Click: open the recipe in your profession window.") or ns.Tr("Click: the next step (trainer, recipe or customer on the map)."), 0.5, 1, 0.5, true)
+    end
 end
 -- every held writ (in your bags, on your quest log or ordered "craft it myself") is its own small quest at the top of the
 -- Writs tab, apart from the leveling quest: learn / buy / craft (a click opens the recipe), then the customer (click: map
@@ -784,7 +787,7 @@ function ns.WritQuestRows(out, rows)
             click, craftSp = ns.OrderClick(row, learnAct, click)
         end
         out[#out + 1] = { kind = "hint", text = item .. (row.n > 1 and (" ×" .. row.n) or "") .. ": " .. get .. mats .. "\n" .. ns.Tr("Turn in: ") .. where,
-            onClick = click, craftSpell = craftSp, tip = function() ns.OrderTip(row) end }
+            onClick = click, craftSpell = craftSp, tip = function() ns.OrderTip(row, click ~= nil) end }
     end
     if doneN > 0 then out[#out + 1] = { kind = "hint", text = string.format(ns.Tr("Handed in (%d)"), doneN) } end
 end
@@ -839,7 +842,7 @@ function ns.WritQuestLink(out, open)
         .. "\n|cff7fd17f" .. ns.Tr("Click: open your writs (they don't mix with leveling).") .. "|r", onClick = open }
 end
 
--- ---------- route v2 W19: receipts vs writs (collected values only; D3: favor stays "?" until then) ----------
+-- ---------- receipts vs writs (collected values only; favor stays "?" until then) ----------
 -- receiptRep = copper per reputation point the receipt path costs: (favor per receipt x copper per favor + an empty crate)
 -- / rep per receipt, only when every part was collected (CraftifyDB.collect.receipt = { favor, rep }, .favorCopper);
 -- else nil and the receipt path is not shown. REP_VALUE: receiptRep, else 200 c/rep (our own valuation, not a game fact).

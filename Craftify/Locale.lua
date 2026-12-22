@@ -15,7 +15,7 @@ local ROWS = {
     { "Near my skill", "Рядом с навыком", "Біля навички", "x" }, { "Drops", "Добыча", "Здобич", "x" }, { "All", "Все", "Усі", "x" },
     { "You spend", "Потратите", "Витратите", "x" }, { "Net", "Чистыми", "Чистими", "x" }, { "Crafts", "Крафты", "Крафти", "x" },
     { "Range", "Диапазон", "Діапазон", "x" }, { "Recipes", "Рецепты", "Рецепти", "x" }, { "Now", "Сейчас", "Зараз", "x" },
-    { "Vendor", "Вендор", "Вендор", "x" }, { "Drop", "Добыча", "Здобич", "x" }, { "World", "Мир", "Світ", "x" }, -- "Quest": one translation, further down (review #18)
+    { "Vendor", "Вендор", "Вендор", "x" }, { "Drop", "Добыча", "Здобич", "x" }, { "World", "Мир", "Світ", "x" }, -- "Quest": one translation, further down
     { "Hated", "Ненависть", "Ненависть", "x" }, { "Hostile", "Враждебность", "Ворожість", "x" }, { "Unfriendly", "Неприязнь", "Неприязнь", "x" },
     { "Neutral", "Равнодушие", "Байдужість", "x" }, { "Friendly", "Дружелюбие", "Дружелюбність", "x" }, { "Honored", "Уважение", "Повага", "x" },
     { "Revered", "Почтение", "Шанування", "x" }, { "Exalted", "Превознесение", "Звеличення", "x" }, { "Not met yet", "Ещё не встречали", "Ще не зустрічали", "x" },
@@ -182,7 +182,7 @@ local ROWS = {
       "підійде будь-яка зелена (незвичайна) броня чи зброя: на аукціоні — розділи «Обладунки» або «Зброя», якість «Незвичайна», рівень предмета як у завданні (він є в підказці речі). Ваші зелені з сумок теж рахуються, зокрема персональні. Розпилення — заклинання в книзі заклинань: виберіть його й натисніть на річ у сумці.", "x" },
     { "disenchanting gave a skill point above 20: the route uses it up to 60 now.", "распыление дало очко навыка выше 20: теперь маршрут использует его до 60.", "розпилення дало очко навички вище 20: тепер маршрут використовує його до 60.", "x" },
     { "Don't pay more than ~%s for one.", "Не платите больше ~%s за штуку.", "Не платіть більше ~%s за штуку.", "x" },
-    { "Above skill 20 the guides say disenchanting still gives points now and then; Craftify plans it once it sees that in your game.", "Выше навыка 20, по гайдам, распыление иногда ещё даёт очки; Craftify включит это в маршрут, как только увидит такое очко в вашей игре.", "Вище навички 20, за гайдами, розпилення іноді ще дає очки; Craftify увімкне це в маршрут, щойно побачить таке очко у вашій грі.", "x" },
+    { "Above skill 20 disenchanting may still give points now and then; Craftify plans it once it sees that in your game.", "Выше навыка 20 распыление иногда ещё может давать очки; Craftify включит это в маршрут, как только увидит такое очко в вашей игре.", "Вище навички 20 розпилення іноді ще може давати очки; Craftify увімкне це в маршрут, щойно побачить таке очко у вашій грі.", "x" },
     { "Disenchant greens until skill %d (~%d items, not every one a point)", "Распыляйте зелёные до навыка %d (~%d шт., очко не с каждой)", "Розпилюйте зелені до навички %d (~%d шт., очко не з кожної)", "x" },
     { "Disenchant (%d+)  ·  ", "Распылить %1  ·  ", "Розпилити %1  ·  ", "p" },
     { "a spell in your spellbook, you have it with Enchanting", "заклинание в книге заклинаний, оно есть у вас вместе с чарами", "заклинання в книзі заклинань, воно є у вас разом із чарами" },
@@ -412,6 +412,10 @@ local ROWS = {
     { "perf: off.", "perf: выключено.", "perf: вимкнено.", "x" },
     { "developer collection: on (every recipe, trainer service, vendor good and flight path is saved).", "сбор для разработчика: включён (сохраняются все рецепты, услуги тренеров, товары торговцев и пути полёта).", "збір для розробника: увімкнено (зберігаються всі рецепти, послуги тренерів, товари торговців і шляхи польоту).", "x" },
     { "developer collection: off (only what Craftify reads back is saved).", "сбор для разработчика: выключен (сохраняется только то, что Craftify читает сам).", "збір для розробника: вимкнено (зберігається лише те, що Craftify читає сам).", "x" },
+    { "reading the vendor price of %d items, about %d s. Keep playing, a line here says when it's done.", "читаю цену торговца у %d предметов, примерно %d с. Можно играть, по готовности здесь появится строка.", "читаю ціну торговця в %d предметів, приблизно %d с. Можна грати, коли буде готово, тут з'явиться рядок.", "x" },
+    { "pass %d: %d items still loading from the server, asking again in 5 s.", "проход %d: ещё %d предметов грузятся с сервера, спрошу снова через 5 с.", "прохід %d: ще %d предметів вантажаться з сервера, спитаю знову за 5 с.", "x" },
+    { "turn on /craftify dev collect on first.", "сначала включи /craftify dev collect on.", "спершу увімкни /craftify dev collect on.", "x" },
+    { "items read: %d, vendor price differs from our data: %d, not loaded: %d.", "прочитано предметов: %d, цена торговца не совпала с нашими данными: %d, не загрузилось: %d.", "прочитано предметів: %d, ціна торговця не збіглася з нашими даними: %d, не завантажилося: %d.", "x" },
     { "%s is marked with a skull.", "%s отмечен черепом.", "%s позначено черепом.", "x" },
     { "Map pin: %s (%s). A skull appears over their head when you point at them, or by itself near them if friendly NPC name plates are on.", "Метка на карте: %s (%s). Над ним появится череп, когда наведёте на него мышку, или сам рядом с ним, если включены полоски имён дружественных NPC.", "Позначка на мапі: %s (%s). Над ним з'явиться череп, коли наведете на нього мишку, або сам поруч із ним, якщо увімкнені смужки імен дружніх NPC.", "x" },
     { "Who teaches it, nearest first:", "Кто учит, ближайшие первыми:", "Хто вчить, найближчі першими:", "x" },
@@ -731,11 +735,11 @@ local ROWS = {
     { "Cheapest first, writ prices not checked yet  ·  gold per 100 reputation", "Сначала дешёвые, цены заказов ещё не проверены  ·  золото за 100 реп.", "Спершу дешеві, ціни замовлень ще не перевірені  ·  золото за 100 реп.", "x" },
     { "Net cost, without the writ", "Итого, без цены заказа", "Разом, без ціни замовлення", "x" },
     { "Expensive: over 2g per 100 reputation. Skip it unless you need this exact order.", "Дорого: больше 2g за 100 репутации. Пропустите, если этот заказ не нужен именно вам.", "Дорого: понад 2g за 100 репутації. Пропустіть, якщо це замовлення не потрібне саме вам.", "x" },
-    { "Font", "Шрифт", "Шрифт", "x" }, { "The quick brown fox: 1234", "Съешь ещё щей: 1234", "Їжак і ґава, єнот: 1234", "x" }, -- T6 preview: the letters each language needs
+    { "Font", "Шрифт", "Шрифт", "x" }, { "The quick brown fox: 1234", "Съешь ещё щей: 1234", "Їжак і ґава, єнот: 1234", "x" }, -- font preview: the letters each language needs
     { "Theme", "Тема", "Тема", "x" }, { "Obsidian", "Обсидиан", "Обсидіан", "x" }, { "Arcane", "Аркана", "Аркана", "x" },
     { "Optional: sell leftovers (%d)", "Необязательно: продать остатки (%d)", "Необов'язково: продати залишки (%d)", "x" },
     { " — frees bag slots", " — освободит места в сумках", " — звільнить місця в сумках" },
-    -- chat lines (review #15)
+    -- chat lines
     { "open a profession window (or type /craftify) to see the cheapest way to level it at today's prices.", "откройте окно профессии (или наберите /craftify): самый дешёвый путь прокачки по сегодняшним ценам.", "відкрийте вікно професії (або наберіть /craftify): найдешевший шлях прокачки за сьогоднішніми цінами.", "x" },
     { "fishing map hidden. It shows again when you pick Fishing, or always with /craftify fishmap.", "карта рыбалки скрыта. Она появится, когда вы выберете рыбалку, или всегда — командой /craftify fishmap.", "мапу риболовлі сховано. Вона з'явиться, коли ви оберете риболовлю, або завжди — командою /craftify fishmap.", "x" },
     { "fishing map shown.", "карта рыбалки показана.", "мапу риболовлі показано.", "x" }, { "fishing map hidden.", "карта рыбалки скрыта.", "мапу риболовлі сховано.", "x" },
@@ -749,7 +753,8 @@ local ROWS = {
     { "cheaper with your mats", "дешевле с вашими материалами", "дешевше з вашими матеріалами", "x" },
     { "can't learn here", "здесь не выучить", "тут не вивчити", "x" }, { "you asked", "по вашему запросу", "на ваш запит", "x" },
     { "stage finished", "этап пройден", "етап пройдено", "x" },
-    -- route v2 steps 13, 16, 21, 24: quest view, recipes ahead, Pause, bank and mail
+    { "Prices are over a day old and may have changed. Open the Auction House and press Check prices (or run Auctionator's Scan): Craftify recalculates and offers a cheaper route if there is one.", "Ценам больше суток, они могли измениться. Откройте аукцион и нажмите «Проверить цены» (или запустите скан Auctionator): Craftify пересчитает маршрут и предложит более дешёвый, если он есть.", "Цінам понад добу, вони могли змінитися. Відкрийте аукціон і натисніть «Перевірити ціни» (або запустіть скан Auctionator): Craftify перерахує маршрут і запропонує дешевший, якщо він є.", "x" },
+    -- quest view, recipes ahead, Pause, bank and mail
     { "Stage %d", "Этап %d", "Етап %d", "x" }, { "Done (%d)", "Готово (%d)", "Готово (%d)", "x" }, { "+%d earlier", "ещё %d раньше", "ще %d раніше", "x" },
     { "Show all", "Показать все", "Показати всі", "x" }, { "%d more rows", "Ещё строк: %d", "Ще рядків: %d", "x" }, { "All %d rows", "Все строки: %d", "Усі рядки: %d", "x" },
     { "Here:", "Здесь:", "Тут:", "x" }, { "(already had)", "(уже было)", "(уже було)", "x" }, { "Create %d", "Создать %d", "Створити %d", "x" },
@@ -949,7 +954,7 @@ local ROWS = {
     { " — bags almost full: %d slots hold mats for %d+", " — сумки почти полны: %d ячеек под материалы для %d+", " — сумки майже повні: %d комірок під матеріали для %d+", "x" },
     -- the rank at the cap, its trainer in another zone (Quest.lua q.rankTrip)
     { "First buy everything here, then travel to %s (%s) to learn %s and craft there", "Сначала купите всё здесь, затем к %s (%s): выучите ранг «%s» и крафтите там", "Спершу купіть усе тут, потім до %s (%s): вивчіть ранг «%s» і крафтіть там", "x" },
-    -- errands in a far zone: one trip through them (Quest.lua q.trip, T5)
+    -- errands in a far zone: one trip through them (Quest.lua q.trip)
     { "First buy everything here, then one trip: %s. Learn and craft there, then back to %s", "Сначала купите всё здесь, затем одна поездка: %s. Там выучите и крафтите, потом назад в %s", "Спершу купіть усе тут, потім одна поїздка: %s. Там вивчіть і крафтіть, потім назад до %s", "x" },
     -- auction sell advice for leftovers (SellAdvice.lua)
     { "Sell %s at the auction: ~%s each (vendor %s) — post %d of %d now, ~%d sell a day", "Продайте %s на аукционе: ~%s за шт. (торговец %s) — выставьте %d из %d, в день продаётся ~%d", "Продайте %s на аукціоні: ~%s за шт. (торговець %s) — виставте %d з %d, за день продається ~%d", "x" },
@@ -1039,11 +1044,11 @@ local ROWS = {
     { "Sell %s at the auction: ~%s each (vendor %s) — post %d of %d now, your sales ~%d a day", "Продать %s на аукционе: ~%s за шт. (торговец %s) — выставить сейчас %d из %d, ваши продажи ~%d в день", "Продати %s на аукціоні: ~%s за шт. (торговець %s) — виставити зараз %d з %d, ваші продажі ~%d на день", "x" },
     { "Post %s on the AH: your sales ~%d a day (~%s each)", "Выставлять %s на аукцион: ваши продажи ~%d в день (~%s за шт.)", "Виставляти %s на аукціон: ваші продажі ~%d на день (~%s за шт.)", "x" },
     { "~%s a day (your sales: ~%d a day)", "~%s в день (ваши продажи: ~%d в день)", "~%s на день (ваші продажі: ~%d на день)", "x" },
-    -- writ board v2, orders, crates (Writs.lua, route v2 steps 11/12/15/20)
+    -- writ board v2, orders, crates (Writs.lua)
     { "Today: %d of %d writs on the auction · %d handed in. Reputation and pouch: known after your own hand-ins.", "Сегодня на аукционе %d из %d заказов · сдано %d. Репутация и мешочек: станут известны после ваших сдач.", "Сьогодні на аукціоні %d з %d замовлень · здано %d. Репутація й мішечок: стануть відомі після ваших здач.", "x" },
     { "Hand in · %s: %s", "Сдать · %s: %s", "Здати · %s: %s", "x" }, { "place not known yet (open the writ)", "место пока неизвестно (откройте заказ)", "місце поки невідоме (відкрийте замовлення)", "x" },
     { "Item not known yet", "Вещь пока неизвестна", "Річ поки невідома", "x" },
-    -- route v2 steps 17-20: turn-in run, writ quests, receipts, order top-up, trip card
+    -- turn-in run, writ quests, receipts, order top-up, trip card
     { "Turn-in run · ~%d min", "Маршрут сдачи · ~%d мин", "Маршрут здачі · ~%d хв", "x" }, { "(time estimated)", "(время примерное)", "(час приблизний)", "x" },
     { "Writs · %d to hand in", "Заказы · сдать: %d", "Замовлення · здати: %d", "x" }, { "item ready", "вещь готова", "річ готова", "x" },
     { "Writs · %d in progress", "Заказы · в работе: %d", "Замовлення · у роботі: %d", "x" }, { "Click: open your writs (they don't mix with leveling).", "Клик: открыть заказы (они не мешают прокачке).", "Клік: відкрити замовлення (вони не заважають прокачуванню).", "x" },
@@ -1084,7 +1089,7 @@ local ROWS = {
     { "Each order only once.", "Каждый заказ только один раз.", "Кожне замовлення лише один раз.", "x" },
     { "Customer: ? (open the writ once to learn where)", "Заказчик: ? (откройте заказ, чтобы узнать где)", "Замовник: ? (відкрийте замовлення, щоб дізнатися де)", "x" },
     { "Ordered: its materials are in Purchases, under Orders (apart from the route).", "Заказано: материалы во вкладке «Покупки», раздел «Заказы» (отдельно от маршрута).", "Замовлено: матеріали у вкладці «Покупки», розділ «Замовлення» (окремо від маршруту).", "x" },
-    --: writ orders as small daily quests (Writs.lua), the auction button, rank-estimated reputation
+    -- writ orders as small daily quests (Writs.lua), the auction button, rank-estimated reputation
     { "Press Craft on a writ in the Writs tab: its materials come here.", "Нажмите «Крафт» у заказа во вкладке «Заказы»: материалы появятся здесь.", "Натисніть «Крафт» біля замовлення у вкладці «Замовлення»: матеріали з'являться тут.", "x" },
     { "Materials: ", "Материалы: ", "Матеріали: ", "x" }, { "Writ", "Заказ", "Замовлення", "x" }, { "Orders: craft", "Заказы: скрафтить", "Замовлення: скрафтити", "x" },
     { "+%d more writs", "ещё заказов: %d", "ще замовлень: %d", "x" }, { "turn in: %s", "сдать: %s", "здати: %s", "x" },
@@ -1092,7 +1097,7 @@ local ROWS = {
     { "Learn the recipe: %s, %s (~%s)", "Выучить рецепт: %s, %s (~%s)", "Вивчити рецепт: %s, %s (~%s)", "x" },
     { "Learn the recipe at a %s trainer (~%s)", "Выучить рецепт у учителя (%s, ~%s)", "Вивчити рецепт у вчителя (%s, ~%s)", "x" },
     { "Get the recipe: %s", "Достать рецепт: %s", "Дістати рецепт: %s", "x" }, { "Find the recipe (Rare tab)", "Найти рецепт (вкладка «Редкие»)", "Знайти рецепт (вкладка «Рідкісні»)", "x" },
-    { "~+%d (the rank's base reward from public guides)", "~+%d (обычная награда этого ранга по открытым гайдам)", "~+%d (звичайна нагорода цього рангу за відкритими гайдами)", "x" },
+    { "~+%d (the rank's base reward)", "~+%d (обычная награда этого ранга)", "~+%d (звичайна нагорода цього рангу)", "x" },
     { "Click: the next step (trainer, recipe or customer on the map).", "Клик: следующий шаг (учитель, рецепт или заказчик на карте).", "Клік: наступний крок (учитель, рецепт або замовник на мапі).", "x" },
     { "the recipe, learn it once", "рецепт, учится один раз", "рецепт, вивчається один раз", "x" },
     { "Buy %s at %s, %s (~%s)", "Купить %s у торговца %s, %s (~%s)", "Купити %s у торговця %s, %s (~%s)", "x" },
@@ -1134,7 +1139,7 @@ local ROWS = {
     { "Clear all", "Очистить всё", "Очистити все", "x" },
     { "Drag: move the button.", "Перетащите, чтобы сдвинуть кнопку.", "Перетягніть, щоб посунути кнопку.", "x" },
     { "~+%d (from writs of the same rank you turned in)", "~+%d (по сданным заказам того же ранга)", "~+%d (за зданими замовленнями того ж рангу)", "x" },
-    -- route v2 S4 deciding terms (Plan.lua ns.WhyTerm) and U8 hints (Quest.lua ns.HintSlot)
+    -- deciding terms (Plan.lua ns.WhyTerm) and hints (Quest.lua ns.HintSlot)
     { "least gold lost per skill point", "меньше всего золота за очко навыка", "найменше золота за очко навички", "x" },
     { "leftovers of the step before", "остатки прошлого шага", "залишки минулого кроку", "x" },
     { "materials you already have", "материалы уже у вас", "матеріали вже у вас", "x" },
@@ -1184,7 +1189,7 @@ local ROWS = {
     { "Prices %d%% above your usual: buy later if you can", "Цены на %d%% выше обычных: купите позже, если можно", "Ціни на %d%% вищі за звичайні: купіть пізніше, якщо можна", "x" },
     { "Prices %d%% below your usual: a good time to buy", "Цены на %d%% ниже обычных: хорошее время купить", "Ціни на %d%% нижчі за звичайні: гарний час купити", "x" },
     { "Writ order: %s is on your route, craft fills it", "Заказ: %s на маршруте, крафт закроет его", "Замовлення: %s на маршруті, крафт закриє його", "x" },
-    -- route v2 steps 25-28: target button, next-item button, session block, bag space and Sell greys
+    -- target button, next-item button, session block, bag space and Sell greys
     { "Target %s", "Взять в цель: %s", "Взяти в ціль: %s", "x" },
     { "Your next stop. Only your click targets them.", "Ваша следующая остановка. В цель берёт только ваш клик.", "Ваша наступна зупинка. У ціль бере лише ваш клік.", "x" },
     { "Key: Key Bindings > AddOns > Craftify.", "Клавиша: Назначение клавиш > Модификации > Craftify.", "Клавіша: Призначення клавіш > Модифікації > Craftify.", "x" },
@@ -1200,6 +1205,10 @@ local ROWS = {
     { "This session", "Эта сессия", "Ця сесія", "x" }, { "Played", "В игре", "У грі", "x" }, { "Gold (net)", "Золото (чистыми)", "Золото (чистими)", "x" },
     { "Minutes per skill point", "Минут на очко навыка", "Хвилин на очко навички", "x" }, { "Gold per skill point", "Золота на очко навыка", "Золота на очко навички", "x" },
     { "Crafts per skill point", "Крафтов на очко навыка", "Крафтів на очко навички", "x" }, { "— (from 3 points)", "— (от 3 очков)", "— (від 3 очок)", "x" },
+    { "No trainer of your side is known to teach it yet: open any trainer of this profession.", "Тренер вашей фракции, который этому учит, пока не известен: откройте любого тренера этой профессии.", "Тренер вашої фракції, який цього навчає, поки не відомий: відкрийте будь-якого тренера цієї професії.", "x" },
+    { "Any trade supplies vendor sells it. Click: see it in Shopping.", "Это продаёт любой торговец товарами для ремёсел. Клик: посмотреть в «Покупках».", "Це продає будь-який торговець товарами для ремесел. Клік: подивитися в «Покупках».", "x" },
+    { "Click: its auction price in chat.", "Клик: его цена на аукционе в чате.", "Клік: його ціна на аукціоні в чаті.", "x" },
+    { "Both primary profession slots are taken: unlearn one of them first to learn this one.", "Обе основные профессии уже заняты: чтобы выучить эту, сначала забудьте одну из них.", "Обидві основні професії вже зайняті: щоб вивчити цю, спершу забудьте одну з них.", "x" },
 }
 
 local LANGS = { "en", "ru", "ua" }
@@ -1298,7 +1307,7 @@ function ns.Translated(obj)
 end
 function ns.SetLang(lang)
     CraftifyDB.lang = lang
-    if ns.ApplyFont then ns.ApplyFont() end -- each language keeps its own font (T6)
+    if ns.ApplyFont then ns.ApplyFont() end -- each language keeps its own font
     for obj, t in pairs(live) do pcall(obj.SetText, obj, t) end
     if ns.Changed then ns.Changed() end
     if ns.FishMapRender then ns.FishMapRender() end

@@ -1,4 +1,4 @@
--- what each range costs at the snapshot prices, every profession (spend, net, crafts): for reviews
+-- what each range costs at the snapshot prices, every profession (spend, net, crafts)
 io.stdout:setvbuf("no")
 local ns = {}
 local function load(f) local chunk = assert(loadfile("Craftify/" .. f)); chunk("Craftify", ns) end

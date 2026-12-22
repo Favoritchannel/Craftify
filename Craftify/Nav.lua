@@ -99,7 +99,7 @@ A.dist:SetTextColor(1, 0.82, 0.2)
 A.why:SetWordWrap(true); if A.why.SetMaxLines then A.why:SetMaxLines(2) end -- the quest line ("Learn Bolt of Runecloth from ...") may need two lines
 
 A:SetScript("OnDragStart", function(s) s:StartMoving() end)
-A:SetScript("OnDragStop", function(s) -- saved from the centre: place() puts it back by the centre (QA: it jumped)
+A:SetScript("OnDragStop", function(s) -- saved from the centre: place() puts it back by the centre (so it doesn't jump)
     s:StopMovingOrSizing(); if s.SetUserPlaced then s:SetUserPlaced(false) end
     local x, y = s:GetCenter()
     local ux, uy = UIParent:GetCenter()
@@ -142,7 +142,7 @@ end
 local function setText(f, s) if rawget(f, "navText") ~= s then f.navText = s; f:SetText(s) end end -- same text: no layout work
 local bearing -- the target's direction (radians from north) at the last full update: the arrow turns between updates
 function ns.NavUpdate()
-    local t = not (ns.Paused and ns.Paused()) and ns.mapTarget or nil -- U6: paused = no arrow
+    local t = not (ns.Paused and ns.Paused()) and ns.mapTarget or nil -- paused = no arrow
     local inside = IsInInstance and IsInInstance()
     local yards, turn, dn, dw, face
     if t and not inside and not t.dismissed then
@@ -187,7 +187,7 @@ driver:SetScript("OnUpdate", function(_, el)
 end)
 
 -- ---------- the "?" over the NPC's name plate (friendly NPC name plates must be on: Settings) ----------
--- the NPC the quest points at, by creature ID (review #13: names come localized from the client, our data's are English).
+-- the NPC the quest points at, by creature ID (names come localized from the client, our data's are English).
 -- Our data's ids for a name: NPC places and trainers; a name we have no id for falls back to the name.
 local idsByName, knownIds
 function ns.NpcIdsFor(name)
@@ -199,7 +199,7 @@ function ns.NpcIdsFor(name)
     end
     return name and idsByName[name]
 end
--- route v2 step 25: NPC names in the client's language, learned in game (never from anyone else's tables): a mouse-over,
+-- NPC names in the client's language, learned in game (never from anyone else's tables): a mouse-over,
 -- target or window of an NPC our data knows stores its UnitName per client language in CraftifyDB.npcNames[locale][id]
 local function locale() return (GetLocale and safe(GetLocale)) or "enUS" end
 function ns.LearnNpcName(unit)
@@ -225,7 +225,7 @@ function ns.NpcLocalName(name)
     local learned = CraftifyDB and CraftifyDB.npcNames and CraftifyDB.npcNames[locale()]
     local list = {}
     for id in pairs(ids) do list[#list + 1] = id end
-    table.sort(list) -- same answer every time (13.4.9)
+    table.sort(list) -- same answer every time
     for _, id in ipairs(list) do if learned and learned[id] then return learned[id] end end
     local loc = locale()
     if loc == "enUS" or loc == "enGB" then return name end
@@ -273,9 +273,9 @@ end
 local ev = CreateFrame("Frame")
 pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_ADDED"); pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_REMOVED")
 local LEARN = { UPDATE_MOUSEOVER_UNIT = "mouseover", PLAYER_TARGET_CHANGED = "target", GOSSIP_SHOW = "npc", MERCHANT_SHOW = "npc",
-                TRAINER_SHOW = "npc", QUEST_DETAIL = "npc", QUEST_PROGRESS = "npc", QUEST_COMPLETE = "npc" } -- step 25: whose name to learn
+                TRAINER_SHOW = "npc", QUEST_DETAIL = "npc", QUEST_PROGRESS = "npc", QUEST_COMPLETE = "npc" } -- whose name to learn
 for e in pairs(LEARN) do pcall(ev.RegisterEvent, ev, e) end
-ev:SetScript("OnEvent", function(...) ns.Try("nav event", ns.NavOnEvent, ...) end) -- errors logged (review #11)
+ev:SetScript("OnEvent", function(...) ns.Try("nav event", ns.NavOnEvent, ...) end) -- errors logged
 ns.NavOnEvent = (function(_, e, unit)
     if LEARN[e] then ns.LearnNpcName(LEARN[e])
     elseif e == "NAME_PLATE_UNIT_ADDED" then pcall(plateMark, unit)

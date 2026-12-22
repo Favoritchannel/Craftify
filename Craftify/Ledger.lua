@@ -9,8 +9,8 @@ local safe = ns.safe
 
 local function charKey() return (safe(UnitName, "player") or "?") .. "-" .. (safe(GetRealmName) or "?") end
 
--- income booked only when the purse really went up, in one burst with the buys (Core.lua ns.MoneyConfirm, QA L2: selling
--- crafts and buying thread in one merchant visit cancelled out)
+-- income booked only when the purse really went up, in one burst with the buys (Core.lua ns.MoneyConfirm: otherwise selling
+-- crafts and buying thread in one merchant visit cancel out)
 function ns.IncomeConfirm(line, kind, cap, id, n)
     ns.MoneyConfirm(1, line, kind, cap, id, n, nil, function(l, k, c, i, nn) ns.JourneyIncome(l, k, c, i, nn) end)
 end

@@ -1,12 +1,12 @@
 -- Craftify. Copyright (c) 2026 Favoritchannel. License: GPL-2.0-or-later (see LICENSE and NOTICE).
 -- Three looks for Craftify: Obsidian (dark glass, titan runes, gold + teal),
--- Leather (tooled leather, gold, red buttons), Arcane (night sky, violet + gold). Own art (generated locally, see
--- tools/make_panel_art.py), own fonts (Philosopher for titles, PT Sans for text; both OFL, full Cyrillic),
+-- Leather (tooled leather, gold, red buttons), Arcane (night sky, violet + gold). Own art (generated locally),
+-- own fonts (Philosopher for titles, PT Sans for text; both OFL, full Cyrillic),
 -- rounded boxes from one sliced texture. UI.lua asks for skinned pieces here; ns.ApplyTheme() repaints them all.
 local ADDON, ns = ...
 local M = "Interface\\AddOns\\" .. ADDON .. "\\media\\"
 
--- T6: a font per language, CraftifyDB.font = { en =, ru =, ua = } (nil = "craftify", today's look). The others ship
+-- a font per language, CraftifyDB.font = { en =, ru =, ua = } (nil = "craftify", today's look). The others ship
 -- with every client (LibSharedMedia's coverage table; Forever's Fonts\ cache holds FRIZQT__ and FRIZQT___CYR): RU/UA
 -- get the _CYR files, EN the Latin-1 ones (FRIZQT___CYR has no "·" or accents). Same sizes for every font.
 ns.FONTS = {

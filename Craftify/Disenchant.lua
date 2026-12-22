@@ -2,7 +2,7 @@
 -- Disenchanting for Enchanting skill.
 -- Forever, as players report it: a disenchant of a green-or-better item gives a skill
 -- point every time up to 20, then less and less often, none from 60 (classic 1.12 gave none).
--- shortcut: players' rule, not in Blizzard's notes; check it against CraftifyDB.log once the player has disenchanted a few.
+-- shortcut: players' rule, not in Blizzard's notes; check it against CraftifyDB.log once you have disenchanted a few.
 -- Display only: Craftify never disenchants anything, it says which items would pay.
 local _, ns = ...
 local safe = ns.safe
@@ -57,8 +57,8 @@ local function info(link)
     if C_Item and C_Item.GetDetailedItemLevelInfo then ilvl = safe(C_Item.GetDetailedItemLevelInfo, link) or ilvl end
     return name, quality, ilvl, classID, sell or 0, loc
 end
-ns.DE_SELL_MAX = 5000 -- a vendor price over 50s: a worthwhile item, never treated as "to disenchant" (veteran QA)
--- one item per enchant slot the route still needs stays for enchanting (QA: the bracers counted as disenchant fodder too)
+ns.DE_SELL_MAX = 5000 -- a vendor price over 50s: a worthwhile item, never treated as "to disenchant"
+-- one item per enchant slot the route still needs stays for enchanting (the bracers are not disenchant fodder)
 local function keeper()
     local need = {}
     for _, s in ipairs(ns.plan and ns.plan.steps or {}) do
@@ -162,7 +162,7 @@ for _, b in ipairs(ns.DE_BANDS) do
     ns.ITEMS[b.oid] = { "Dust and essences from disenchanting", 0, 0, 0, 1, 0 }
 end
 
--- the rule above 20 ("less and less often until 60") is confirmed in game: the player levelled Enchanting to 60 by disenchanting
+-- the rule above 20 ("less and less often until 60") is confirmed in game: Enchanting levels to 60 by disenchanting
 -- the cheapest greens, so it is planned from the start
 local function yieldValue(row, matValue) -- the average worth of one disenchant (ns.DEOutcomes below)
     local v = 0
@@ -415,8 +415,8 @@ for _, b in ipairs(BANDS) do -- every band's chances sum to 100%, armour and wea
         assert(math.abs(s - 1) < 1e-9, "disenchant chances of band " .. b[1])
     end
 end
--- the greens worth disenchanting FOR a material
--- : each row with its chance, count and the price of one unit of that material through it
+-- the greens worth disenchanting FOR a material:
+-- each row with its chance, count and the price of one unit of that material through it
 function ns.DEMatSources(mat, price, vendorOnly)
     -- the same price version: the same answer (every redraw of the Shopping tab asked for each auction row: ~2.5 MB a redraw)
     local m = price and deMemo[price]

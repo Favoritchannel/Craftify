@@ -42,6 +42,10 @@ function ns.VendorSide(place)
     if ns.FACTION_ZONES.H[place[2]] then return "H" end
     return "N"
 end
+function ns.TrainerSide(t) -- a TRAINERS row (no table per call: the planner asks for every trainer recipe)
+    if t[6] ~= "N" then return t[6] end
+    return ns.FACTION_ZONES.A[t[3]] and "A" or ns.FACTION_ZONES.H[t[3]] and "H" or "N"
+end
 function ns.Vendor(id, faction)
     if ns.VENDOR_LIMITED and ns.VENDOR_LIMITED[id] and ns.LimitedVendor and ns.LimitedVendor(id) then return end -- herbs: a few per 2 h, never a source
     local v = ns.VENDOR_MATS and ns.VENDOR_MATS[id]
@@ -49,19 +53,22 @@ function ns.Vendor(id, faction)
         for _, npc in ipairs(v[2]) do
             local place = ns.NPC_PLACES and ns.NPC_PLACES[npc]
             local side = ns.VendorSide(place)
-            if side == "N" or side == faction then return math.floor(v[1] * (ns.VendorFactor and ns.VendorFactor() or 1) + 0.5), npc end -- your price (Collect.lua)
+            if side == "N" or side == faction then return math.floor(v[1] * (ns.VendorFactor and ns.VendorFactor(npc) or 1) + 0.5), npc end -- your price (Collect.lua)
         end
+        if ns.IsRecipeItem(id) then return nil end -- a recipe only the other side sells
+        -- plain goods: the known sellers are the other side's, yours has its own (the item's vendor price below)
     end
+    -- the item's own buy price says some vendor sells it; a recipe item is never stocked by "any" vendor
     local it = ns.ITEMS and ns.ITEMS[id]
-    if it and (it[6] or 0) > 0 then return it[6], nil end
+    if it and (it[6] or 0) > 0 and not ns.IsRecipeItem(id) then return it[6], nil end
 end
 
 -- Route mode: what a minute of your time is worth, in copper. Crafting (~2.4 s a craft) and travel (another capital
 -- ~4 min, anywhere else ~10 min) are priced with it, and so is how much cheaper the auction must be than a vendor (one
 -- stop less). Balanced = the values the planner was tuned with: a craft 1s, a capital trip 1g, a far trip 2g 50s.
--- [3] true: a far trainer is a far trip too, not a capital one (T4: Fast stays in one city when it can)
+-- [3] true: a far trainer is a far trip too, not a capital one (Fast stays in one city when it can)
 ns.ROUTE_MODES = { budget = { 250, 0.95 }, balanced = { 2500, 0.9 }, fast = { 10000, 0.8, true } }
--- one currency (route v2 K1): seconds spent (travel, a craft) in copper. TIME_VALUE is copper per MINUTE, so / 60; fare = a
+-- one currency: seconds spent (travel, a craft) in copper. TIME_VALUE is copper per MINUTE, so / 60; fare = a
 -- flight's price. Every time cost goes through here: a craft 2.4 s, another capital 4 min, a far zone 10 min.
 function ns.TravelCopper(sec, fare) return math.floor(sec * ns.TIME_VALUE / 60 + 0.5) + (fare or 0) end
 function ns.ApplyRouteMode(mode)
@@ -70,7 +77,12 @@ function ns.ApplyRouteMode(mode)
     ns.EFFORT, ns.TRIP_COPPER, ns.TRIP_FAR = ns.TravelCopper(2.4), ns.TravelCopper(240), ns.TravelCopper(600)
 end
 ns.ApplyRouteMode("balanced")
--- route v2 U12: at this character's first plan only, if the mode was never picked by hand, Fast when the
+-- the mode in force: one picked in Settings is account-wide; otherwise each character keeps the one its own purse chose
+function ns.RouteMode()
+    local pu = not CraftifyDB.modeChosen and CraftifyCharDB and CraftifyCharDB.purse
+    return type(pu) == "table" and ns.ROUTE_MODES[pu.mode or ""] and pu.mode or CraftifyDB.routeMode or "balanced"
+end
+-- at this character's first plan only, if the mode was never picked by hand, Fast when the
 -- purse covers PURSE_EDGE x the Fast first stage (to the next rank cap), else Balanced with the reason kept for one line
 -- in the quest view. A mode picked in Settings (CraftifyDB.modeChosen) always wins and is never overwritten.
 ns.PURSE_EDGE = 1.2
@@ -78,7 +90,7 @@ function ns.PurseDefault(line, from, target)
     if CraftifyDB.modeChosen or CraftifyCharDB.purse ~= nil then return end
     local okM, money = pcall(GetMoney)
     if not okM or type(money) ~= "number" or (ns.Secret and ns.Secret(money)) then return end
-    local before = CraftifyDB.routeMode
+    local before = ns.RouteMode()
     ns.ApplyRouteMode("fast")
     local ok, est = pcall(function()
         local ctx = ns.Memo(ns.Ctx())
@@ -91,9 +103,9 @@ function ns.PurseDefault(line, from, target)
     end)
     if not ok or type(est) ~= "number" then ns.ApplyRouteMode(before); return end
     local mode = money >= ns.PURSE_EDGE * est and "fast" or "balanced"
-    CraftifyDB.routeMode = mode; ns.ApplyRouteMode(mode)
+    ns.ApplyRouteMode(mode) -- kept in this character's purse record, never account-wide (ns.RouteMode)
     CraftifyCharDB.purse = { line = line, mode = mode, est = math.floor(est), pct = est > 0 and math.min(100, math.floor(100 * money / est)) or 100 }
-    if ns.Log then ns.Log({ k = "route", why = "purse default", line = line, rule = "U12 " .. mode, gold = money, est = math.floor(est) }) end
+    if ns.Log then ns.Log({ k = "route", why = "purse default", line = line, rule = mode, gold = money, est = math.floor(est) }) end
     if mode ~= before and ns.PricesChanged then ns.PricesChanged() end -- the cost tables were made under the other mode
 end
 
@@ -103,12 +115,12 @@ end
 -- me = { level = your level, hearth = the capital your ready hearthstone is set to } (both optional)
 ns.DANGER, ns.HEARTH_BACK = 4, 0.6
 -- flat: one TRIP_COPPER for any zone (a recipe's trainer: the planner was tuned so; a far-trip price there cost Tailoring
--- +40g in the simulation to dodge a few trainer trips). A pattern vendor pays the real trip (T5: Hammerfall for one pattern)
+-- +40g in the simulation to dodge a few trainer trips). A pattern vendor pays the real trip (Hammerfall for one pattern)
 function ns.TripCost(zone, faction, base, me, flat)
     if not base or zone == base then return 0 end
     local caps = ns.CAPITALS and ns.CAPITALS[faction] or {}
     local t = (flat or caps[zone]) and ns.TRIP_COPPER or ns.TRIP_FAR
-    if ns.TRAVEL_TABLE and not flat then -- T1: the table's seconds when it covers both ends, else the flat value above
+    if ns.TRAVEL_TABLE and not flat then -- the table's seconds when it covers both ends, else the flat value above
         local sec = ns.TravelTime(base, zone, faction, ns.TaxiKnown())
         if sec then t = ns.TravelCopper(sec) end
     end
@@ -117,8 +129,8 @@ function ns.TripCost(zone, faction, base, me, flat)
     if me and me.hearth and me.hearth == base then t = math.floor(t * ns.HEARTH_BACK) end
     return t
 end
--- a recipe vendor's trip
--- : the real way there and back by the flight table, never less than the flat price; nil table = flat
+-- a recipe vendor's trip:
+-- the real way there and back by the flight table, never less than the flat price; nil table = flat
 function ns.RoundTrip(zone, faction, base, me)
     local t = ns.TripCost(zone, faction, base, me)
     local sec = t > 0 and ns.TravelTime and ns.TravelTime(base, zone, faction, ns.TaxiKnown())
@@ -146,15 +158,15 @@ function ns.VendorTrip(id, faction, base, me, round) -- round: a recipe item, it
     return best or 0, zones
 end
 
--- ---------- route v2 step 17: travel by time (T1, T6-T8, T13; Data_Travel.lua) ----------
+-- ---------- travel by time (Data_Travel.lua) ----------
 -- a zone without its own flight master: its neighbour's, plus a ride (seconds)
 ns.ZONE_VIA = { ["Darnassus"] = "Teldrassil", ["Durotar"] = "Orgrimmar", ["Mulgore"] = "Thunder Bluff", ["Tirisfal Glades"] = "Undercity",
                 ["Dun Morogh"] = "Ironforge", ["Elwynn Forest"] = "Stormwind City", ["Alterac Mountains"] = "Hillsbrad Foothills" }
-ns.GROUND_END, ns.GROUND_VIA, ns.RIDE_FACTOR = 30, 120, 30 / 11.2 -- the walk to the flight master; an unknown hop is ridden (T7)
--- ns.TRAVEL_TABLE: TripCost uses the table (T1); see route_rules_status.md step 17 for the sim A/B
+ns.GROUND_END, ns.GROUND_VIA, ns.RIDE_FACTOR = 30, 120, 30 / 11.2 -- the walk to the flight master; an unknown hop is ridden
+-- ns.TRAVEL_TABLE: TripCost uses the table
 ns.TRAVEL_TABLE = false
 local graphs = {}
--- the flight paths the planner may use: frozen at a breakpoint (K7: CraftifyCharDB.taxiFrozen); nil = never collected,
+-- the flight paths the planner may use: frozen at a breakpoint (CraftifyCharDB.taxiFrozen); nil = never collected,
 -- every node of your side counts (cold start: times marked estimated by the caller)
 function ns.TaxiKnown()
     local k = type(CraftifyCharDB) == "table" and CraftifyCharDB.taxiFrozen
@@ -206,7 +218,7 @@ local function zoneNodes(g, z)
     local via = ns.ZONE_VIA[z]
     if via and g.byZone[via] then return g.byZone[via], ns.GROUND_VIA end
 end
--- seconds from zone a to zone b (flights, transports, the walks at both ends); nil when the table can't say (T13: the
+-- seconds from zone a to zone b (flights, transports, the walks at both ends); nil when the table can't say (the
 -- caller falls back to the flat model). Second value true = an unknown flight path was ridden (time estimated)
 function ns.TravelTime(a, b, side, known)
     if not (a and b) then return nil end
@@ -232,7 +244,7 @@ function ns.TravelTime(a, b, side, known)
     if not m then return nil end
     return m[1], m[2]
 end
--- seconds of a leg with the flat fallback (T13): same zone 0, two capitals of yours 4 min, anything else 10 min
+-- seconds of a leg with the flat fallback: same zone 0, two capitals of yours 4 min, anything else 10 min
 function ns.LegSec(a, b, side, known)
     local s, est = ns.TravelTime(a, b, side, known)
     if s then return s, est end
@@ -241,9 +253,9 @@ function ns.LegSec(a, b, side, known)
     return (caps[a] and caps[b]) and 240 or 600, true
 end
 -- ns.OrderStops(zones, start, opts) -> order, totalSec, est, back. Stops are zones (a zone's errands are one visit).
--- opts.first = a zone pinned first (T3), opts.backs = candidate ends (T5, the cheapest kept), opts.after[z] = zones that
--- must come before z (T9). n <= 7: brute force over permutations (exact); above: nearest neighbour + 2-opt.
--- Ties keep the lexicographic zone order (K3).
+-- opts.first = a zone pinned first, opts.backs = candidate ends (the cheapest kept), opts.after[z] = zones that
+-- must come before z. n <= 7: brute force over permutations (exact); above: nearest neighbour + 2-opt.
+-- Ties keep the lexicographic zone order.
 function ns.OrderStops(zones, start, opts)
     opts = opts or {}
     local side, known = opts.side or (ns.Faction and ns.Faction()) or "H", opts.known
@@ -297,7 +309,7 @@ function ns.OrderStops(zones, start, opts)
     for _, z in ipairs(best) do local _, e = ns.LegSec(at, z, side, known); est = est or e or false; at = z end
     return best, bestC or 0, est, bestB
 end
--- T10/W23: a kept stop order changes only by these two: zones no longer wanted leave in place, a new zone goes in at its
+-- a kept stop order changes only by these two: zones no longer wanted leave in place, a new zone goes in at its
 -- cheapest place after the current stop (index 1 never moves). `want` = the zones now; returns the new order.
 function ns.TourKeep(order, want, side, known)
     local set, keep, inRun = {}, {}, {}
@@ -355,7 +367,7 @@ function ns.MakeCtx(opts)
         return v or nil
     end
     local function soldOf(id) -- sales a day: the bundled count, else your own measured sell-through (Ledger.lua, enough
-        local it = items[id]  -- sales), else ns.UNKNOWN_SOLD once a live price shows it trades (roadmap 0.3)
+        local it = items[id]  -- sales), else ns.UNKNOWN_SOLD once a live price shows it trades
         local n = it and it[4] or 0
         if n > 0 then return n end
         local st = ns.SellThrough and ns.SellThrough(id)
@@ -380,7 +392,7 @@ function ns.MakeCtx(opts)
     local base = (opts.here and caps[opts.here] and opts.here) or opts.home -- where you shop (Plan.lua uses the same)
     local ctx = { known = opts.known, faction = opts.faction, repOk = opts.repOk, noRecipeItems = opts.noRecipeItems, spec = opts.spec, have = opts.have, noDE = opts.noDE, home = opts.home, here = opts.here,
                   me = { level = opts.level, hearth = opts.hearth }, makeMemo = opts.makeMemo }
-    local function live(id) local p, src = auction(id); if src ~= "snapshot" then return p end end -- today's price, not the bundled snapshot (QA)
+    local function live(id) local p, src = auction(id); if src ~= "snapshot" then return p end end -- today's price, not the bundled snapshot
     local buy
     -- price, source, trip share: the price is real gold; the share (a far vendor's trip over ~20 units) only steers choices
     -- (vendor / auction / craft); a route pays each trip once per zone (Plan.lua)
@@ -423,13 +435,13 @@ function ns.MakeCtx(opts)
         -- amount) is clearly cheaper. Auctionator/snapshot give the cheapest lot only: the next lots can cost 3x
         -- so with those the vendor wins.
         local ap, asrc = auction(id)
-        local lots, q = scanned[id] and scanned[id][4], ctx.qty and ctx.qty[id] -- route v2 P3: the route's whole need
+        local lots, q = scanned[id] and scanned[id][4], ctx.qty and ctx.qty[id] -- the route's whole need
         if asrc == "ah" and q and type(lots) == "table" and lots[1] then
             local it = items[id]
             ap = ns.QtyPrice(lots, q, (vp and vp + share) or (it and it[3] > ap and it[3]) or nil) or ap
         elseif asrc ~= "snapshot" then ap = deep(id, ap, vp and vp + share) end
         -- a material the auction sells by the thousand a day (Lesser Magic Essence: ~19k, 1s89 vs the vendor's 8s) is deep enough
-        -- that Auctionator's cheapest lot holds, and even the snapshot when it is under half the vendor's price (QA)
+        -- that Auctionator's cheapest lot holds, and even the snapshot when it is under half the vendor's price
         -- sold 0 = no sales count (the clean build ships none): Auctionator's lot under half the vendor's price holds even if
         -- the next lots cost twice as much (Lesser Magic Essence 1s89 vs 8s)
         local sold = items[id] and items[id][4] or 0
@@ -446,7 +458,7 @@ function ns.MakeCtx(opts)
     end
     function ctx.auctionPrice(id) if id < 0 then return ns.DEPrice and ns.DEPrice(id, live, opts.sellMode == "vendor") end return (auction(id)) end -- for "or buy the rest at the auction"
     function ctx.vendorSell(id)
-        if id < 0 then return ns.DEYield and ns.DEYield(id, live, true) end -- the dust at the vendor: next to nothing (the worst case, QA)
+        if id < 0 then return ns.DEYield and ns.DEYield(id, live, true) end -- the dust at the vendor: next to nothing (the worst case)
         local it = items[id]; return it and it[2] > 0 and it[2] or nil
     end
     ctx.live = live
@@ -508,7 +520,7 @@ function ns.FillPrice(rows, need)
     return spent / got
 end
 
--- route v2 P3: the average unit price of `need` units over the stored price levels { {unit, n}, ... } (scanned[id][4],
+-- the average unit price of `need` units over the stored price levels { {unit, n}, ... } (scanned[id][4],
 -- cheapest first); past the visible lots the rest costs nextP (the vendor, the snapshot), else half as much again
 function ns.QtyPrice(lots, need, nextP)
     local got, spent = take(lots, need)
@@ -529,13 +541,15 @@ function ns.IsRecipeItem(id) -- an item that teaches a recipe (r[8] "i", r[9] th
     end
     return recipeItems[id] == true
 end
+function ns.RecipeItemsReset() recipeItems = nil end -- a recipe's source changed (ns.ApplyTrainerGone)
 function ns.VendorGroups(list, faction, zone, have)
     local groups, byNpc = {}, {}
     local caps = ns.CAPITALS[faction] or {}
     -- the profession's trainer here: of the vendors in this zone, buy from the one next to it
     local line, tr = ns.plan and ns.plan.line, nil
     for _, t in ipairs(line and ns.TRAINERS and ns.TRAINERS[line] or {}) do
-        if t[3] == zone and (t[6] == "N" or t[6] == faction) and t[2] > 0 then tr = t; break end
+        local s = ns.TrainerSide(t)
+        if t[3] == zone and (s == "N" or s == faction) and t[2] > 0 then tr = t; break end
     end
     for _, it in ipairs(list) do
         if it.source == "vendor" then
@@ -545,7 +559,8 @@ function ns.VendorGroups(list, faction, zone, have)
                 local inZone, inCap, first, best
                 for _, npc in ipairs(v and v[2] or {}) do
                     local p = ns.NPC_PLACES[npc]
-                    if p and (p[5] == "N" or p[5] == faction) then
+                    local s = ns.VendorSide(p)
+                    if p and (s == "N" or s == faction) then
                         if p[2] == zone then
                             local d = tr and p[3] and ((p[3] - tr[4]) ^ 2 + (p[4] - tr[5]) ^ 2) or 0
                             if not best or d < best then inZone, best = npc, d end
@@ -556,7 +571,7 @@ function ns.VendorGroups(list, faction, zone, have)
                 end
                 -- a recipe item (pattern, plans) names its own vendor, never "any trade supplies vendor"
                 -- goods keep the generic one (thread, vials, cheese)
-                local common = item and (item[6] or 0) > 0 and not (first and ns.IsRecipeItem(it.id))
+                local common = item and (item[6] or 0) > 0 and not ns.IsRecipeItem(it.id)
                 local pick = inZone or inCap or (common and 0) or first
                 if pick then
                     local g = byNpc[pick]

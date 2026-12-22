@@ -25,7 +25,7 @@ CALL_PCALL = re.compile(r"\bpcall\(\s*(?:[\w.:]*[.:])?(" + "|".join(PROTECTED) +
 COMMENTED = re.compile(r"\b(" + "|".join(PROTECTED + ["SetAttribute"]) + r")\s*\(")  # a call left in a comment
 # secure buttons: SetAttribute only in these files, counted, each with InCombatLockdown on its line or within 30 lines above
 ATTR = re.compile(r"(?<![\w])(?:[\w.:]*[.:])SetAttribute\s*\(")
-ATTR_OK = {"ProfOpen.lua": 4, "UI.lua": 2}  # ProfOpen: the profession opener (3) + secureSet of the steps 25-28 buttons (1)
+ATTR_OK = {"ProfOpen.lua": 4, "UI.lua": 2}  # ProfOpen: the profession opener (3) + secureSet of the three secure buttons (1)
 # Blizzard's own frames: never written to or given children (each one tainted a Blizzard flow before)
 BLIZZ = [(re.compile(r"[.:]SelectRecipe\s*\("), "Blizzard recipe list select"), (re.compile(r"[.:]SearchBox\b"), "Blizzard search box"),
          (re.compile(r"CreateFrame\([^)]*,\s*plate\s*[,)]"), "a child on a name plate"),

@@ -5,9 +5,13 @@
 -- env: JITOFF=1 (closer to WoW's plain Lua 5.1 for the timings), VERBOSE=1 (per-action log of seed 1),
 --      KEEPTOOLS=1 (don't follow a "sell" objective for a tool the route still needs),
 --      NOCREDIT=1 (A/B: Plan.lua's own-stock credit switched off in memory),
---      POLICY=quest|g0|g1|all (default quest: the Craftify quest player; g0 = plain-plan player, g1 = good guide player;
---      guides run P0 only), ITEMS=<path to a Data_Items.lua> (its auction prices become the scan: "old prices as a scan")
+--      POLICY=quest|g0|g1|all (default quest: the Craftify quest player; g0 = plain-plan player, g1 = good fixed-list player;
+--      the fixed-list players run P0 only), ITEMS=<path to a Data_Items.lua> (its auction prices become the scan: "old prices as a scan")
 --      Ends with a "baseline (P0)" table: gold out, minutes, shopping trips, far trips, re-plans, flips, leftover %.
+--      START=<skill> (the add-on is installed at that skill; KNOWN=trainer: every trainer recipe up to it is known),
+--      STOPS=75,225 (the player logs out at each of these skills and logs in AWAY days later, default 3: the saved
+--      variables stay, everything in memory is rebuilt; DRIFT=<percent>: prices moved by up to that much and were
+--      scanned again on return)
 -- Reads the addon from Craftify/ (never writes there). Information only, like the addon.
 setfenv(1, _G)
 io.stdout:setvbuf("no")
@@ -21,9 +25,14 @@ local ONLY = {}
 if arg and arg[3] then for x in arg[3]:gmatch("P%d") do ONLY[x] = true end end
 local VERBOSE = os.getenv("VERBOSE") == "1"
 local G1OLD = os.getenv("G1OLD") == "1"
-local G1AHPAT = os.getenv("G1AHPAT") == "1" -- the sim model before the D6 pass (G1 review, quest mats handed in), for the A/B
+local G1AHPAT = os.getenv("G1AHPAT") == "1" -- the earlier g1 model (quest mats handed in), for the A/B
 local KEEPTOOLS = os.getenv("KEEPTOOLS") == "1" -- the player ignores the quest's "sell" for a tool the route still needs (to see past that bug)
 local TARGET = 300
+local START = math.max(1, math.min(299, tonumber(os.getenv("START")) or 1))
+local KNOWN_TRAINER = os.getenv("KNOWN") == "trainer"
+local STOPS, AWAY, DRIFT = {}, tonumber(os.getenv("AWAY")) or 3, tonumber(os.getenv("DRIFT")) or 0
+for x in (os.getenv("STOPS") or ""):gmatch("%d+") do STOPS[#STOPS + 1] = tonumber(x) end
+table.sort(STOPS)
 
 -- ---------- fake WoW API ----------
 local fired, timers, bags = {}, {}, {}
@@ -96,7 +105,15 @@ Enum = { AuctionHouseSortOrder = { Price = 0 } }
 
 local ns = {}
 CraftifyNS = ns
+local R, I
 local ITEMS_FILE = os.getenv("ITEMS") -- "old prices as a scan": another Data_Items.lua (release\stage0_work\sim_scan\Craftify)
+local function boot(again) -- again = a later login: the saved variables stay, everything in memory is rebuilt
+local out = again and function() end or out
+if again then
+    for k in pairs(ns) do ns[k] = nil end
+    for i = #fired, 1, -1 do fired[i] = nil end
+    for i = #timers, 1, -1 do timers[i] = nil end
+end
 for f in io.open("Craftify/Craftify.toc"):read("*a"):gmatch("[^\r\n]+") do
     if f:match("%.lua$") and not f:match("^#") then
         assert(loadfile((f == "Data_Items.lua" and ITEMS_FILE) or ("Craftify/" .. f)))("Craftify", ns)
@@ -118,11 +135,15 @@ if os.getenv("NOCREDIT") == "1" then -- A/B: Plan.lua's stock credit off (in mem
 end
 fire("ADDON_LOADED", "Craftify")
 fire("PLAYER_LOGIN")
-CraftifyDB.modeChosen = true -- route v2 U12: the sim plays a player who picked the mode (its purse is 0)
+CraftifyDB.modeChosen = true -- the sim plays a player who picked the mode (its purse is 0)
 -- the sim's default stays Fast; a fresh install no longer stores it
 CraftifyDB.routeMode = os.getenv("MODE") or CraftifyDB.routeMode or "fast"; ns.ApplyRouteMode(CraftifyDB.routeMode)
 out("route mode: %s", tostring(CraftifyDB.routeMode))
-local R, I = ns.RECIPES, ns.ITEMS
+R, I = ns.RECIPES, ns.ITEMS
+end
+boot()
+if START > 1 then out("start: skill %d, %s", START, KNOWN_TRAINER and "trainer recipes up to it known" or "only the starting recipes known") end
+if STOPS[1] then out("stops: logout at %s, back %d days later, prices %s", table.concat(STOPS, ", "), AWAY, DRIFT > 0 and ("moved up to " .. DRIFT .. "% and scanned again") or "not scanned again") end
 
 -- ---------- helpers ----------
 local seed = 1
@@ -131,7 +152,7 @@ local function have(id) return bags[id] or 0 end
 local function name(id) return (I[id] and I[id][1] or "?") .. "#" .. id end
 local function g(c) return ns.Money(c, true) end
 local function sig(steps) local t = {}; for _, s in ipairs(steps) do if not s.afterGap then t[#t + 1] = s.spell .. "@" .. s.from .. "-" .. s.to end end; return table.concat(t, " ") end
-local function spellsOnly(steps) local t = {}; for _, s in ipairs(steps) do if not s.afterGap and not s.over then t[#t + 1] = s.spell end end; return table.concat(t, ",") end -- route v2 O1: an over-step (keep crafting the leftovers) is a refresh, not a re-plan (S3)
+local function spellsOnly(steps) local t = {}; for _, s in ipairs(steps) do if not s.afterGap and not s.over then t[#t + 1] = s.spell end end; return table.concat(t, ",") end -- an over-step (keep crafting the leftovers) is a refresh, not a re-plan
 
 -- every item a line can touch: products, reagents, recipe items, tools, and reagents of the in-between recipes (2 deep)
 local makerOf = {}
@@ -159,13 +180,17 @@ local SC = { P0 = "snapshot as own check", P1 = "top AH mat +60% at ~100", P2 = 
              P3 = "an AH mat disappears at ~200", P4 = "all AH +25% from start", P5 = "own farm (one trip at a time)" }
 local function run(line, scen, sd, BASE)
     seed = sd * 7919 + line
-    LINE, SKILL, CAP = line, 1, 75
+    LINE, SKILL, CAP = line, START, START <= 75 and 75 or START <= 150 and 150 or START <= 225 and 225 or 300
     NOW = NOW + 1000
     for k in pairs(bags) do bags[k] = nil end
+    local stops = {}
+    for _, x in ipairs(STOPS) do if x > START then stops[#stops + 1] = x end end
     CraftifyDB.scanned, CraftifyDB.sellMode, CraftifyDB.onlyNow, CraftifyDB.auctionatorAt = {}, nil, nil, nil
     CraftifyCharDB.known, CraftifyCharDB.targets, CraftifyCharDB.route, CraftifyCharDB.quest = {}, { [line] = TARGET }, {}, nil
     CraftifyCharDB.mail, CraftifyCharDB.farm, CraftifyCharDB.matMode = nil, scen == "P5" or nil, nil
-    for spell, r in pairs(R) do if r[1] == line and r[8] == "s" then CraftifyCharDB.known[spell] = true end end
+    for spell, r in pairs(R) do
+        if r[1] == line and (r[8] == "s" or (KNOWN_TRAINER and r[8] == "t" and r[4] <= START)) then CraftifyCharDB.known[spell] = true end
+    end
     ns.questCache = nil
     local price = {}
     for id, p in pairs(BASE) do price[id] = scen == "P4" and math.floor(p * 1.25) or p end
@@ -223,7 +248,7 @@ local function run(line, scen, sd, BASE)
         bought[id] = (bought[id] or 0) + n
         paid[id] = (paid[id] or 0) + unit * n
         res.spent = res.spent + unit * n
-        -- the game commits the route on a purchase for this stage's net need (Core.lua onBought -> ns.CommitBuy, route v2 S2)
+        -- the game commits the route on a purchase for this stage's net need (Core.lua onBought -> ns.CommitBuy)
         if ns.plan then if ns.CommitBuy then ns.CommitBuy(id, n) elseif ns.CommitRoute then ns.CommitRoute() end end
     end
     local function craftOnce(spell)
@@ -253,6 +278,20 @@ local function run(line, scen, sd, BASE)
         if res.iters > 40000 then res.stuck = { SKILL, "loop: 40000 actions" }; break end
         if SKILL == lastSkill then stall = stall + 1 else stall, lastSkill = 0, SKILL end
         if stall > 3000 then res.stuck = { SKILL, "loop: 3000 actions without a skill point" }; break end
+        if stops[1] and SKILL >= stops[1] then -- logout here, login AWAY days later
+            table.remove(stops, 1)
+            NOW = NOW + AWAY * 86400
+            boot(true)
+            if DRIFT > 0 then
+                for id, p in pairs(price) do
+                    price[id] = math.max(1, math.floor(p * (1 + (rnd() * 2 - 1) * DRIFT / 100)))
+                    CraftifyDB.scanned[id] = { price[id], NOW }
+                end
+                ns.PricesChanged(); priceEvent = true
+            end
+            res.logins = (res.logins or 0) + 1
+            if not select("login after a break") then break end
+        end
         -- price shocks
         if shock[scen] and not shocked and SKILL >= shock[scen] then
             shocked = true
@@ -330,7 +369,11 @@ local function run(line, scen, sd, BASE)
         local trained = {}
         for _, o in ipairs(O) do
             if not o.done and (o.kind == "rank" or (o.kind == "turnin" and o.ready)) then
-                if o.cap and o.cap > CAP then
+                local short = false -- the quest's materials are still on the shopping rows: buy first, hand in next
+                for _, m in ipairs(not G1OLD and o.special and o.special.mats or {}) do
+                    for _, b in ipairs(O) do short = short or ((b.kind == "ah" or b.kind == "vendor") and b.id == m[1] and not b.done and have(m[1]) < m[2]) end
+                end
+                if o.cap and o.cap > CAP and not short then
                     went(o); CAP = o.cap; res.rankGold = res.rankGold + ns.RankCost(line, o.cap); trained[#trained + 1] = "rank " .. o.cap
                     for _, m in ipairs(not G1OLD and o.special and o.special.mats or {}) do -- the hand-in takes the quest's materials
                         if have(m[1]) < m[2] then find("questmats", tostring(m[1]), "rank quest handed in without " .. name(m[1])) end
@@ -339,7 +382,8 @@ local function run(line, scen, sd, BASE)
                 end
             elseif not o.done and o.kind == "learn" then
                 local r = R[o.spell]
-                if SKILL < r[4] then find("learnearly", tostring(o.spell), "learn " .. o.spell .. " needs skill " .. r[4]) else
+                if o.at and SKILL < o.at then -- dated "from skill N": for a later visit
+                elseif SKILL < r[4] then find("learnearly", tostring(o.spell), "learn " .. o.spell .. " needs skill " .. r[4]) else
                     went(o); CraftifyCharDB.known[o.spell] = true; res.spent = res.spent + (o.cost or 0); trained[#trained + 1] = tostring(o.spell) end
             end
         end
@@ -457,12 +501,12 @@ local function run(line, scen, sd, BASE)
     return res
 end
 
--- ---------- guide players (ALGORITHM_V2 13.1): fixed recipe bands from ns.PlainSteps, no Craftify quest ----------
+-- ---------- fixed-list players: fixed recipe bands from ns.PlainSteps, no Craftify quest ----------
 -- g0 "plain plan": average count + 0 margin, buys from the cheapest source wherever it is, re-buys when short, leftovers stay.
--- g1 "good guide player": a fixed list picked once by price (guideSteps; the plain plan's newest-recipe bands made g1 a
+-- g1 "good fixed-list player": a fixed list picked once by price (guideSteps; the plain plan's newest-recipe bands made g1 a
 -- strawman), own AH prices, +10% margin, crafts the leftovers while they still give points,
 -- buys everything in the home capital (AH over a far vendor), one trip per far trainer per rank chapter.
--- g1's recipe list, written once from the prices at the start like a guide's: from each border, of the trainer recipes and
+-- g1's recipe list, written once from the prices at the start: from each border, of the trainer recipes and
 -- vendor patterns you can learn there, the cheapest per expected point up to its green (>= 5 points when any recipe allows)
 local function guideSteps(line, ctx, from)
     local cand = {}
@@ -489,7 +533,7 @@ local function guideSteps(line, ctx, from)
                 if not best or (long and not bestLong) or (long == bestLong and pp < bestPP) then best, bestE, bestPP, bestLong = c[1], e, pp, long end
             end
         end
-        if not best then -- nothing priced here (no source for a material): the plain plan's recipe, as a guide would list it
+        if not best then -- nothing priced here (no source for a material): the plain plan's recipe
             for _, p in ipairs(ns.PlainSteps(line)) do if p[1] <= s and s < p[2] then best, bestE = p[3], p[2] end end
         end
         if not best then break end
@@ -498,7 +542,7 @@ local function guideSteps(line, ctx, from)
     end
     return steps
 end
--- G1 model review:
+-- the g1 model:
 --  (a) the Cooking/First Aid ranks are a book and a quest in a far zone for g1 too (Fixes.lua RANK_SPECIAL), quest mats bought;
 --  (b) g1 makes the in-between items its own pick priced as made (bolts, bars; it bought them at any price before) and pays
 --      their trainer fee once; (c) P1-P4 for g1: prices move as for the quest player, g1 re-picks its list from where it
@@ -649,7 +693,7 @@ local function guideRun(line, sd, BASE, pol, scen)
     local guard = 0
     while SKILL < TARGET do
         guard = guard + 1
-        if guard > 2000 then res.stuck = { SKILL, "guide loop" }; break end
+        if guard > 2000 then res.stuck = { SKILL, "fixed-list loop" }; break end
         shockCheck()
         if repick then repick = false; steps = guideSteps(line, ctx, SKILL) end -- (c) the list from here with today's prices
         if SKILL >= CAP then -- the next rank
@@ -667,7 +711,7 @@ local function guideRun(line, sd, BASE, pol, scen)
         end
         local st
         for _, s in ipairs(steps) do if s[1] <= SKILL and SKILL < s[2] then st = s; break end end
-        if not st then res.stuck = { SKILL, "the guide list has no recipe here" }; break end
+        if not st then res.stuck = { SKILL, "the fixed list has no recipe here" }; break end
         local spell, r = st[3], R[st[3]]
         if not CraftifyCharDB.known[spell] then
             if r[8] == "i" then
@@ -699,7 +743,7 @@ local function guideRun(line, sd, BASE, pol, scen)
     res.endSkill = SKILL
     local left = 0
     for id, n in pairs(bought) do local k = math.min(n, have(id)); if k > 0 then left = left + k * paid[id] / n end end
-    for id, n in pairs(bags) do -- what was made goes to the vendor at the end (a guide player doesn't post auctions)
+    for id, n in pairs(bags) do -- what was made goes to the vendor at the end (a fixed-list player doesn't post auctions)
         if n > 0 and not bought[id] then res.income = res.income + n * (ctx.vendorSell(id) or 0) end
     end
     res.leftGold = left
@@ -760,7 +804,7 @@ for _, line in ipairs(LINES) do
                         if r.stuck then out("  %s %s seed %d stuck at %d: %s", pol, scen, sd, r.stuck[1], r.stuck[2]) end
                     end
                 end
-                local a, b = guideRun(line, 1, BASE, pol, scen), guideRun(line, 1, BASE, pol, scen) -- same seed, same run (13.2: deterministic)
+                local a, b = guideRun(line, 1, BASE, pol, scen), guideRun(line, 1, BASE, pol, scen) -- same seed, same run (deterministic)
                 assert(a.spent == b.spent and a.crafts == b.crafts and a.trips == b.trips and a.endSkill == b.endSkill, pol .. " is not deterministic per seed")
                 out("%s", baseLine(baseRow(line, pol .. (scen ~= "P0" and " " .. scen or ""), rs)))
             end
@@ -829,9 +873,9 @@ end
 out("=== baseline (P0, mode %s%s) ===", tostring(CraftifyDB.routeMode), ITEMS_FILE and ", old prices as a scan" or "")
 out("%s", BASEHEAD)
 for _, b in ipairs(BASELINE) do out("%s", baseLine(b)) end
--- D6: ours vs g1 per profession and scenario, gold out and net, minutes; claim = <= -10% at <= +0 min
-out("=== D6: ours vs g1 (gold out %%, net %%, minutes) ===")
-out("| Profession | Scen | Gold out vs G1 | Net vs G1 | Minutes vs G1 | D6 (gold out) | D6 (net) |" .. NL .. "|---|---|---|---|---|---|---|")
+-- ours vs g1 per profession and scenario, gold out and net, minutes; claim = <= -10% at <= +0 min
+out("=== ours vs g1 (gold out %%, net %%, minutes) ===")
+out("| Profession | Scen | Gold out vs G1 | Net vs G1 | Minutes vs G1 | Claim (gold out) | Claim (net) |" .. NL .. "|---|---|---|---|---|---|---|")
 do
     local g1of = {}
     for _, b in ipairs(BASELINE) do local p, sc = b.pol:match("^(%S+)%s*(%S*)$"); if p == "g1" then g1of[b.line .. (sc ~= "" and sc or "P0")] = b end end

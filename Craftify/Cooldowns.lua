@@ -189,6 +189,12 @@ local function knowsIt(spell, r)
     return CraftifyCharDB and CraftifyCharDB.known and CraftifyCharDB.known[spell]
 end
 function ns.CooldownScan(justCast) -- the profession window opened (all you know) or a cooldown craft was cast
+    if not justCast then -- a profession you dropped: its timers would remind forever, since nobody can cast them again
+        local me, any = db(), false
+        local slots = { ns.safe(GetProfessions) } -- empty at login: nothing is known about what you dropped
+        for i = 1, 6 do any = any or slots[i] ~= nil end
+        for spell, r in pairs(any and cooldownRecipes() or {}) do if me[spell] and not r.item and (ns.Skill and ns.Skill(r[1]) or 1) == 0 then me[spell] = nil end end
+    end
     for spell, r in pairs(cooldownRecipes()) do
         if (not justCast or spell == justCast) and (spell == justCast or knowsIt(spell, r)) then
             local left = remaining(spell, r)

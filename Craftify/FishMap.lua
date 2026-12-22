@@ -27,7 +27,7 @@ function ns.FarmPlace(src)
     for _, sp in ipairs(raw) do
         local zid = ns.ZONE_MAP and ns.ZONE_MAP[sp[1]]
         local pts = {}
-        local world = sp.w ~= nil -- shipped VMaNGOS points are world yards on continent sp.w (roadmap 0.2 B)
+        local world = sp.w ~= nil -- shipped VMaNGOS points are world yards on continent sp.w
         for px, py in sp[5]:gmatch("(-?%d+%.?%d*),(-?%d+%.?%d*)") do
             pts[#pts + 1] = world and { tonumber(px), tonumber(py) } or { tonumber(px) / 100, tonumber(py) / 100 }
         end
@@ -193,11 +193,11 @@ end
 local ORANGE = { 1, 0.55, 0.15 }
 -- "Gathering for crafting": the monsters (herbs, ore) for the quest's materials,
 -- the one you clicked plus the best two per material still to get (farm, buy, collect on the way). wide = a continent:
--- only the clicked one and the best one per material of this stage, at its best spot (QA: pins piled up)
+-- only the clicked one and the best one per material of this stage, at its best spot (so pins don't pile up)
 local function farmSources(wide)
     local out, seen = {}, {}
     local function add(src, o, s)
-        if src and not seen[src .. ":" .. o.id] and ns.FARM_SPOTS and ns.FARM_SPOTS[src] then -- one mob, two materials: both (QA)
+        if src and not seen[src .. ":" .. o.id] and ns.FARM_SPOTS and ns.FARM_SPOTS[src] then -- one mob, two materials: both
             seen[src .. ":" .. o.id] = true
             out[#out + 1] = { src = src, item = o.id, spot = s and s.spot, s = s, left = math.max(0, (o.need or 0) - (o.got or 0)), buy = o.kind == "ah" }
         end
@@ -229,7 +229,7 @@ function ns.FarmTipLines(f)
     local item = ns.ItemName and ns.ItemName(f.item) or tostring(f.item)
     lines[#lines + 1] = { string.format(ns.Tr("Gathering for crafting: %s"), item), 1, 0.82, 0 }
     local who = ns.FARM_NAMES and ns.FARM_NAMES[f.src] or "?"
-    if s and s.lo and s.lo > 0 then -- yellow above your level, red when too high (beginner QA)
+    if s and s.lo and s.lo > 0 then -- yellow above your level, red when too high
         local lvl = UnitLevel and UnitLevel("player") or 60
         local col = s.lo > lvl + 2 and "|cffff5050" or s.lo > lvl and "|cffffd100" or ""
         who = who .. col .. string.format(ns.Tr(" (level %d-%d)"), s.lo, s.hi) .. (col ~= "" and "|r" or "")
@@ -341,7 +341,7 @@ local function render()
     for i = 1, nb do blobs[i]:Hide() end
     for i = 1, np do pins[i]:Hide() end
     for i = 1, nd do dots[i]:Hide() end
-    for i = 1, nf do farmBlobs[i]:Hide() end -- QA: the orange areas stayed on every map after a zoom or zone change
+    for i = 1, nf do farmBlobs[i]:Hide() end -- the orange areas must not stay on every map after a zoom or zone change
     nb, np, nf, nd = 0, 0, 0, 0
     card:Hide()
     if target then target:Hide() end
@@ -383,7 +383,7 @@ local function render()
         local label = mob .. (f.item and ns.ItemName and ("\n|cffffffff" .. ns.ItemName(f.item) .. (f.left > 0 and (" ×" .. f.left) or "") .. "|r") or "")
         local icon = f.item and C_Item and safe(C_Item.GetItemIconByID, f.item) or 134400
         local tip = string.format(ns.Tr("Orange areas: where %s stands. Craftify shows them for your quest's materials."), mob)
-        local function pinAt(x, y) -- the quest "?" you clicked stands there already: no second label on top of it (QA)
+        local function pinAt(x, y) -- the quest "?" you clicked stands there already: no second label on top of it
             if t and t.map == mapID and math.abs(t.x - x) < 0.01 and math.abs(t.y - y) < 0.01 then return end
             pin(W, H, x, y, label, false, icon, ORANGE, tip)
         end
@@ -462,7 +462,7 @@ local function hookMap()
 end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN"); ev:RegisterEvent("ADDON_LOADED")
-ev:SetScript("OnEvent", function(...) ns.Try("fishmap event", ns.FishMapOnEvent, ...) end) -- errors logged (review #11)
+ev:SetScript("OnEvent", function(...) ns.Try("fishmap event", ns.FishMapOnEvent, ...) end) -- errors logged
 ns.FishMapOnEvent = (function(_, e, name)
     if e == "PLAYER_LOGIN" or name == "Blizzard_WorldMap" then hookMap() end
 end)
